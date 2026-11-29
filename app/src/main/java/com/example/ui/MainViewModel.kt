@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
@@ -119,19 +120,10 @@ class MainViewModel(
 
     fun refreshExchangeRate(showSuccessFeedback: Boolean = false) {
         viewModelScope.launch {
-            when (val res = exchangeRateRepository.refreshAutomaticRate()) {
-                is RateFetchResult.Success -> {
-                    if (showSuccessFeedback) {
-                        _snackbarMessages.tryEmit(
-                            "Tasa actualizada: ${MoneyFormatter.formatRate(res.medianRate)} Bs/USD"
-                        )
-                    }
-                }
-                is RateFetchResult.Failure -> {
-                    if (showSuccessFeedback) {
-                        _snackbarMessages.tryEmit("No se pudo actualizar la tasa. ${res.reason}")
-                    }
-                }
+            val res = exchangeRateRepository.refreshAutomaticRate()
+            if (showSuccessFeedback) {
+                val latestSettings = financeRepository.observeSettings().first()
+                _snackbarMessages.tryEmit(formatRateRefreshMessage(res, latestSettings))
             }
         }
     }
@@ -475,6 +467,26 @@ class MainViewModel(
             uiState.value.transactions,
             monthKey
         )
+
+    companion object {
+        fun formatRateRefreshMessage(result: RateFetchResult, settings: AppSettings): String {
+            return when (result) {
+                is RateFetchResult.Success -> {
+                    val autoFormatted = MoneyFormatter.formatRate(result.medianRate)
+                    val manualRate = settings.manualRate
+                    if (settings.isUsingManualRate && manualRate != null) {
+                        val manualFormatted = MoneyFormatter.formatRate(manualRate)
+                        "Referencia automática actualizada ($autoFormatted Bs/USD). Sigue activa la tasa manual ($manualFormatted Bs/USD)."
+                    } else {
+                        "Tasa actualizada: $autoFormatted Bs/USD"
+                    }
+                }
+                is RateFetchResult.Failure -> {
+                    "No se pudo actualizar la tasa. ${result.reason}"
+                }
+            }
+        }
+    }
 
     class Factory(
         private val financeRepository: FinanceRepository,

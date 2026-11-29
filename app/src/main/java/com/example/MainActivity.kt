@@ -34,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,8 +51,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.local.TransactionType
-import com.example.data.repository.FinanceTransaction
-import com.example.di.AppContainer
 import com.example.ui.MainViewModel
 import com.example.ui.components.EditLoanPaymentDialog
 import com.example.ui.components.ExpenseFormDialog
@@ -102,11 +101,9 @@ private val bottomTabs = listOf(
 
 class MainActivity : ComponentActivity() {
 
-    private lateinit var appContainer: AppContainer
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        appContainer = AppContainer(applicationContext)
+        val appContainer = (application as SaldoClaroApplication).appContainer
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
                 android.graphics.Color.TRANSPARENT,
@@ -169,7 +166,13 @@ fun SaldoClaroApp(viewModel: MainViewModel) {
 
     if (!uiState.settings.isInitialBalanceConfigured) {
         InitialBalanceScreen(
-            onSaveInitialBalance = { amount -> viewModel.saveInitialBalance(amount) }
+            snackbarHostState = snackbarHostState,
+            pendingImportBackup = pendingImportBackup,
+            onSaveInitialBalance = { amount -> viewModel.saveInitialBalance(amount) },
+            onPrepareImportJson = { json -> viewModel.prepareBackupImport(json) },
+            onConfirmImport = { viewModel.confirmBackupImport() },
+            onCancelImport = { viewModel.cancelBackupImport() },
+            onPostMessage = { msg -> viewModel.postMessage(msg) }
         )
         return
     }
@@ -178,10 +181,14 @@ fun SaldoClaroApp(viewModel: MainViewModel) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: AppRoutes.HOME
 
-    var showIncomeDialog by remember { mutableStateOf(false) }
-    var showExpenseDialog by remember { mutableStateOf(false) }
-    var showRateDialog by remember { mutableStateOf(false) }
-    var editingTransaction by remember { mutableStateOf<FinanceTransaction?>(null) }
+    var showIncomeDialog by rememberSaveable { mutableStateOf(false) }
+    var showExpenseDialog by rememberSaveable { mutableStateOf(false) }
+    var showRateDialog by rememberSaveable { mutableStateOf(false) }
+    var editingTransactionId by rememberSaveable { mutableStateOf<Long?>(null) }
+
+    val editingTransaction = remember(editingTransactionId, uiState.transactions) {
+        editingTransactionId?.let { id -> uiState.transactions.firstOrNull { it.id == id } }
+    }
 
     val navigateToTab: (String) -> Unit = { route ->
         navController.navigate(route) {
@@ -250,7 +257,7 @@ fun SaldoClaroApp(viewModel: MainViewModel) {
             composable(AppRoutes.HISTORY) {
                 HistoryScreen(
                     uiState = uiState,
-                    onEditTransaction = { tx -> editingTransaction = tx },
+                    onEditTransaction = { tx -> editingTransactionId = tx.id },
                     onDeleteTransaction = { id -> viewModel.deleteTransaction(id) }
                 )
             }
@@ -368,10 +375,10 @@ fun SaldoClaroApp(viewModel: MainViewModel) {
                     existing = tx,
                     onSave = { amount, desc, dateKey ->
                         viewModel.updateIncome(tx.id, amount, desc, dateKey) {
-                            editingTransaction = null
+                            editingTransactionId = null
                         }
                     },
-                    onDismiss = { editingTransaction = null }
+                    onDismiss = { editingTransactionId = null }
                 )
             }
             TransactionType.EXPENSE -> {
@@ -380,10 +387,10 @@ fun SaldoClaroApp(viewModel: MainViewModel) {
                     existing = tx,
                     onSave = { desc, currency, amount, rate, dateKey ->
                         viewModel.updateExpense(tx.id, desc, currency, amount, rate, dateKey) {
-                            editingTransaction = null
+                            editingTransactionId = null
                         }
                     },
-                    onDismiss = { editingTransaction = null }
+                    onDismiss = { editingTransactionId = null }
                 )
             }
             TransactionType.LOAN_PAYMENT_RECEIVED, TransactionType.LOAN_PAYMENT_MADE -> {
@@ -391,14 +398,14 @@ fun SaldoClaroApp(viewModel: MainViewModel) {
                     existing = tx,
                     onSave = { amount, rate, dateKey, desc ->
                         viewModel.updateLoanPayment(tx.id, amount, rate, dateKey, desc) {
-                            editingTransaction = null
+                            editingTransactionId = null
                         }
                     },
-                    onDismiss = { editingTransaction = null }
+                    onDismiss = { editingTransactionId = null }
                 )
             }
             else -> {
-                editingTransaction = null
+                editingTransactionId = null
             }
         }
     }

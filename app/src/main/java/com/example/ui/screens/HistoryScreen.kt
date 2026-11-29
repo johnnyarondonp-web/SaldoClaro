@@ -6,10 +6,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,8 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -43,11 +40,11 @@ import com.example.ui.components.BankingCard
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MonthSelectorBar
+import com.example.ui.components.SaldoFilterChip
 import com.example.ui.components.TransactionRowItem
 import com.example.ui.theme.AppBackground
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.OutlineSubtle
 import com.example.ui.theme.SurfaceWhite
 import com.example.util.DateUtils
 
@@ -71,12 +68,19 @@ fun HistoryScreen(
     onDeleteTransaction: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    var filterByMonth by remember { mutableStateOf(false) }
-    var selectedMonthKey by remember { mutableStateOf(DateUtils.currentMonthKey()) }
-    var typeFilter by remember { mutableStateOf(HistoryTypeFilter.ALL) }
-    var currencyFilter by remember { mutableStateOf(HistoryCurrencyFilter.ALL) }
-    var pendingDelete by remember { mutableStateOf<FinanceTransaction?>(null) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var filterByMonth by rememberSaveable { mutableStateOf(false) }
+    var selectedMonthKey by rememberSaveable { mutableStateOf(DateUtils.currentMonthKey()) }
+    var typeFilterName by rememberSaveable { mutableStateOf(HistoryTypeFilter.ALL.name) }
+    var currencyFilterName by rememberSaveable { mutableStateOf(HistoryCurrencyFilter.ALL.name) }
+    var pendingDeleteId by rememberSaveable { mutableStateOf<Long?>(null) }
+
+    val typeFilter = HistoryTypeFilter.entries.firstOrNull { it.name == typeFilterName } ?: HistoryTypeFilter.ALL
+    val currencyFilter = HistoryCurrencyFilter.entries.firstOrNull { it.name == currencyFilterName }
+        ?: HistoryCurrencyFilter.ALL
+    val pendingDelete = remember(pendingDeleteId, uiState.transactions) {
+        pendingDeleteId?.let { id -> uiState.transactions.firstOrNull { it.id == id } }
+    }
 
     val filteredTransactions = remember(
         uiState.transactions,
@@ -162,17 +166,17 @@ fun HistoryScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilterChip(
+                SaldoFilterChip(
                     selected = filterByMonth,
                     onClick = { filterByMonth = !filterByMonth },
-                    label = { Text(if (filterByMonth) "Mes: ${DateUtils.formatMonthLabel(selectedMonthKey)}" else "Todos los meses") },
+                    label = if (filterByMonth) "Mes: ${DateUtils.formatMonthLabel(selectedMonthKey)}" else "Todos los meses",
                     modifier = Modifier.testTag("history_month_toggle")
                 )
                 HistoryTypeFilter.entries.forEach { option ->
-                    FilterChip(
+                    SaldoFilterChip(
                         selected = typeFilter == option,
-                        onClick = { typeFilter = option },
-                        label = { Text(option.label) },
+                        onClick = { typeFilterName = option.name },
+                        label = option.label,
                         modifier = Modifier.testTag("history_type_${option.name.lowercase()}")
                     )
                 }
@@ -191,10 +195,10 @@ fun HistoryScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 HistoryCurrencyFilter.entries.forEach { option ->
-                    FilterChip(
+                    SaldoFilterChip(
                         selected = currencyFilter == option,
-                        onClick = { currencyFilter = option },
-                        label = { Text(option.label) },
+                        onClick = { currencyFilterName = option.name },
+                        label = option.label,
                         modifier = Modifier.testTag("history_currency_${option.name.lowercase()}")
                     )
                 }
@@ -242,7 +246,7 @@ fun HistoryScreen(
                         TransactionRowItem(
                             transaction = tx,
                             onEdit = if (canEdit) ({ onEditTransaction(tx) }) else null,
-                            onDelete = { pendingDelete = tx },
+                            onDelete = { pendingDeleteId = tx.id },
                             showActions = true
                         )
                     }
@@ -266,9 +270,9 @@ fun HistoryScreen(
             message = "¿Seguro que deseas eliminar \"${tx.description}\"? Tu saldo se recalculará automáticamente.$extraWarning",
             onConfirm = {
                 onDeleteTransaction(tx.id)
-                pendingDelete = null
+                pendingDeleteId = null
             },
-            onDismiss = { pendingDelete = null }
+            onDismiss = { pendingDeleteId = null }
         )
     }
 }

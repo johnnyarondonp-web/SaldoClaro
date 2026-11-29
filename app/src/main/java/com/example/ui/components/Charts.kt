@@ -1,21 +1,31 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,11 +35,16 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.data.repository.SixMonthPoint
 import com.example.ui.theme.BankingBlue
+import com.example.ui.theme.BankingBlueBorder
+import com.example.ui.theme.BankingBlueSoft
+import com.example.ui.theme.BankingNavy
 import com.example.ui.theme.BankingSky
 import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.IncomeGreen
@@ -38,6 +53,7 @@ import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.OutlineSubtle
 import com.example.ui.theme.SurfaceSubtle
+import com.example.util.DateUtils
 import com.example.util.MoneyFormatter
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -52,16 +68,39 @@ fun SixMonthIncomeExpenseChart(
     }
     val hasData = maxVal > BigDecimal.ZERO
 
+    val defaultMonthKey = points.lastOrNull {
+        it.incomeUsd > BigDecimal.ZERO || it.expenseUsd > BigDecimal.ZERO
+    }?.monthKey ?: points.lastOrNull()?.monthKey.orEmpty()
+
+    var selectedMonthKey by rememberSaveable(points.map { it.monthKey }.joinToString(",")) {
+        mutableStateOf(defaultMonthKey)
+    }
+    val selectedIndex = points.indexOfFirst { it.monthKey == selectedMonthKey }
+        .takeIf { it >= 0 } ?: (points.lastIndex.coerceAtLeast(0))
+    val selectedPoint = points.getOrNull(selectedIndex)
+
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ChartLegendItem(color = IncomeGreen, label = "Ingresos (USD)")
-            ChartLegendItem(color = ExpenseRed, label = "Gastos (USD)")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ChartLegendItem(color = IncomeGreen, label = "Ingresos")
+                ChartLegendItem(color = ExpenseRed, label = "Gastos")
+            }
+            if (hasData) {
+                Text(
+                    text = "Toca un mes",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = InkMuted
+                )
+            }
         }
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         if (!hasData) {
             Box(
@@ -79,6 +118,80 @@ fun SixMonthIncomeExpenseChart(
                 )
             }
             return
+        }
+
+        if (selectedPoint != null) {
+            val diff = selectedPoint.incomeUsd.subtract(selectedPoint.expenseUsd)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("six_month_selected_detail"),
+                shape = RoundedCornerShape(12.dp),
+                color = BankingBlueSoft.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, BankingBlueBorder)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = DateUtils.formatMonthLabel(selectedPoint.monthKey),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = BankingNavy
+                        )
+                        Text(
+                            text = "Dif: ${MoneyFormatter.formatUsd(diff, signed = true)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (diff >= BigDecimal.ZERO) BankingNavy else ExpenseRed
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(IncomeGreen)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Ingresos: ${MoneyFormatter.formatUsd(selectedPoint.incomeUsd)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = InkPrimary
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(ExpenseRed)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Gastos: ${MoneyFormatter.formatUsd(selectedPoint.expenseUsd)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = InkPrimary
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
         }
 
         // Compute normalized ratios strictly using BigDecimal before drawing
@@ -109,10 +222,34 @@ fun SixMonthIncomeExpenseChart(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(168.dp)
+                .pointerInput(points) {
+                    detectTapGestures { offset ->
+                        if (points.isNotEmpty() && size.width > 0) {
+                            val colWidth = size.width.toFloat() / points.size
+                            val idx = (offset.x / colWidth).toInt().coerceIn(0, points.lastIndex)
+                            selectedMonthKey = points[idx].monthKey
+                        }
+                    }
+                }
         ) {
             val gridColor = OutlineSubtle
             val chartHeight = size.height - 8.dp.toPx()
             val topPad = 8.dp.toPx()
+
+            val groupCount = ratios.size.coerceAtLeast(1)
+            val groupWidth = size.width / groupCount
+
+            // Selected month highlight column
+            if (selectedIndex in ratios.indices) {
+                val colLeft = groupWidth * selectedIndex + 3.dp.toPx()
+                val colWidth = (groupWidth - 6.dp.toPx()).coerceAtLeast(4.dp.toPx())
+                drawRoundRect(
+                    color = BankingBlueSoft.copy(alpha = 0.75f),
+                    topLeft = Offset(colLeft, topPad - 4.dp.toPx()),
+                    size = Size(colWidth, chartHeight + 8.dp.toPx()),
+                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+                )
+            }
 
             // Horizontal reference lines
             for (i in 0..3) {
@@ -125,8 +262,6 @@ fun SixMonthIncomeExpenseChart(
                 )
             }
 
-            val groupCount = ratios.size.coerceAtLeast(1)
-            val groupWidth = size.width / groupCount
             val barWidth = (groupWidth * 0.28f).coerceAtMost(22.dp.toPx())
             val barGap = 4.dp.toPx()
             val radius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
@@ -156,15 +291,30 @@ fun SixMonthIncomeExpenseChart(
         }
 
         Spacer(modifier = Modifier.height(6.dp))
-        Row(modifier = Modifier.fillMaxWidth()) {
-            points.forEach { point ->
-                Text(
-                    text = point.shortLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = InkSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f)
-                )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            points.forEachIndexed { idx, point ->
+                val isSelected = idx == selectedIndex
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isSelected) BankingBlue else Color.Transparent)
+                        .clickable { selectedMonthKey = point.monthKey }
+                        .testTag("six_month_tab_${point.monthKey}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = point.shortLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) Color.White else InkSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         }
     }

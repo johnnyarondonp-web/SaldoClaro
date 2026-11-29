@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,7 +51,7 @@ fun SummaryScreen(
     uiState: MainUiState,
     modifier: Modifier = Modifier
 ) {
-    var selectedMonthKey by remember { mutableStateOf(DateUtils.currentMonthKey()) }
+    var selectedMonthKey by rememberSaveable { mutableStateOf(DateUtils.currentMonthKey()) }
 
     val summary = remember(selectedMonthKey, uiState.transactions) {
         FinanceCalculator.calculateMonthlySummary(selectedMonthKey, uiState.transactions)

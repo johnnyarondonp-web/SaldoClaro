@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Handshake
@@ -34,10 +35,13 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.CurrencyCode
 import com.example.data.local.TransactionType
 import com.example.data.repository.FinanceTransaction
+import com.example.data.repository.ValidatedBackup
 import com.example.ui.theme.BankingBlue
 import com.example.ui.theme.BankingBlueSoft
 import com.example.ui.theme.ExpenseRed
@@ -71,6 +77,7 @@ import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.LoanPurple
 import com.example.ui.theme.LoanPurpleBg
 import com.example.ui.theme.NeutralBadgeBg
+import com.example.ui.theme.OutlineStrong
 import com.example.ui.theme.OutlineSubtle
 import com.example.ui.theme.SurfaceWhite
 import com.example.ui.theme.WarningAmber
@@ -254,6 +261,55 @@ fun MonthSelectorBar(
     }
 }
 
+@Composable
+fun SaldoFilterChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = {
+            Text(
+                text = label,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        leadingIcon = if (selected) {
+            {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = "Seleccionado",
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        } else {
+            null
+        },
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = SurfaceWhite,
+            labelColor = InkPrimary,
+            iconColor = InkSecondary,
+            selectedContainerColor = BankingBlue,
+            selectedLabelColor = Color.White,
+            selectedLeadingIconColor = Color.White
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = OutlineStrong,
+            selectedBorderColor = BankingBlue,
+            borderWidth = 1.dp,
+            selectedBorderWidth = 1.dp
+        ),
+        modifier = modifier
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DatePickerField(
@@ -263,9 +319,10 @@ fun DatePickerField(
     modifier: Modifier = Modifier,
     allowClear: Boolean = false,
     onClear: (() -> Unit)? = null,
+    allowFutureDates: Boolean = true,
     testTag: String = "date_picker_field"
 ) {
-    var showPicker by remember { mutableStateOf(false) }
+    var showPicker by rememberSaveable(testTag) { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxWidth()) {
         OutlinedTextField(
@@ -299,15 +356,41 @@ fun DatePickerField(
     }
 
     if (showPicker) {
-        val initialMillis = DateUtils.dateKeyToUtcMillis(dateKey ?: DateUtils.todayKey())
-        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        val todayKey = DateUtils.todayKey()
+        val todayYear = todayKey.substring(0, 4).toIntOrNull() ?: 2100
+        val effectiveInitialKey = when {
+            dateKey == null -> todayKey
+            !allowFutureDates && DateUtils.isFutureDate(dateKey, todayKey) -> todayKey
+            else -> dateKey
+        }
+        val initialMillis = DateUtils.dateKeyToUtcMillis(effectiveInitialKey)
+        val selectableDates = if (allowFutureDates) {
+            object : SelectableDates {}
+        } else {
+            object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                    return DateUtils.utcMillisToDateKey(utcTimeMillis) <= todayKey
+                }
+
+                override fun isSelectableYear(year: Int): Boolean {
+                    return year <= todayYear
+                }
+            }
+        }
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = initialMillis,
+            selectableDates = selectableDates
+        )
         DatePickerDialog(
             onDismissRequest = { showPicker = false },
             confirmButton = {
                 TextButton(
                     onClick = {
                         pickerState.selectedDateMillis?.let { millis ->
-                            onDateSelected(DateUtils.utcMillisToDateKey(millis))
+                            val pickedKey = DateUtils.utcMillisToDateKey(millis)
+                            if (allowFutureDates || !DateUtils.isFutureDate(pickedKey, todayKey)) {
+                                onDateSelected(pickedKey)
+                            }
                         }
                         showPicker = false
                     }
@@ -557,5 +640,57 @@ fun ConfirmDeleteDialog(
             }
         },
         containerColor = SurfaceWhite
+    )
+}
+
+@Composable
+fun BackupImportConfirmDialog(
+    backup: ValidatedBackup,
+    isFreshInstall: Boolean = false,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceWhite,
+        title = {
+            Text(
+                text = if (isFreshInstall) "Importar respaldo" else "Confirmar restauración",
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            val suffix = if (isFreshInstall) {
+                "Se cargarán estos datos en tu dispositivo y entrarás directamente a tu saldo."
+            } else {
+                "Al continuar se reemplazarán todos los datos actuales en este dispositivo."
+            }
+            Text(
+                text = "El respaldo es válido y contiene:\n" +
+                    "- ${backup.transactionCount} movimiento(s)\n" +
+                    "- ${backup.loanCount} préstamo(s)\n" +
+                    "- ${backup.fixedExpenseCount} gasto(s) fijo(s)\n\n" +
+                    suffix,
+                style = MaterialTheme.typography.bodyMedium,
+                color = InkSecondary
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = if (isFreshInstall) BankingBlue else ExpenseRed
+                ),
+                modifier = Modifier.testTag("confirm_import_backup_button")
+            ) {
+                Text(
+                    text = if (isFreshInstall) "Importar datos" else "Reemplazar datos",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
     )
 }

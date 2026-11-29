@@ -20,15 +20,23 @@ import com.example.data.remote.BinanceP2pRequest
 import com.example.data.remote.BinanceP2pResponse
 import com.example.data.remote.ExchangeRateRemoteSource
 import com.example.data.remote.RateFetchResult
+import com.example.data.repository.AppSettings
 import com.example.data.repository.BackupRepository
 import com.example.data.repository.DefaultExchangeRateRepository
 import com.example.data.repository.RoomFinanceRepository
 import com.example.domain.FinanceCalculator
+import com.example.ui.MainViewModel
 import com.squareup.moshi.Moshi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
@@ -49,7 +57,7 @@ class FinanceWorkflowTest {
     @Before
     fun setUp() {
         store = InMemoryFinanceStore()
-        financeRepo = store.createFinanceRepository()
+        financeRepo = store.createFinanceRepository(todayProvider = { "2026-11-29" })
         backupRepo = store.createBackupRepository(moshi)
     }
 
@@ -331,6 +339,371 @@ class FinanceWorkflowTest {
         assertEquals(1, restoredFixed.size)
         assertEquals(0, originalBalance.compareTo(restoredBalance))
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `rate refresh message distinguishes manual mode, automatic mode, and failures`() {
+        val dispatcher = UnconfinedTestDispatcher()
+        Dispatchers.setMain(dispatcher)
+        try {
+            runTest(dispatcher) {
+                var nextRemoteResult: RateFetchResult = RateFetchResult.Success(BigDecimal("1105.50"), 10)
+                val rateRepo = DefaultExchangeRateRepository(
+                    remoteSource = object : ExchangeRateRemoteSource {
+                        override suspend fun fetchUsdtToVesRate(): RateFetchResult = nextRemoteResult
+                    },
+                    settingsDao = store.settingsDao
+                )
+                val viewModel = MainViewModel(
+                    financeRepository = financeRepo,
+                    exchangeRateRepository = rateRepo,
+                    backupRepository = backupRepo
+                )
+
+                val emittedMessages = mutableListOf<String>()
+                val collector = launch(dispatcher) {
+                    viewModel.snackbarMessages.collect { emittedMessages.add(it) }
+                }
+
+                // 1. Automatic mode success: keeps original message format
+                viewModel.refreshExchangeRate(showSuccessFeedback = true)
+                assertEquals("Tasa actualizada: 1.105,50 Bs/USD", emittedMessages.last())
+
+                // 2. Activate manual rate, then refresh automatic reference: clarifies both values & manual active
+                rateRepo.setManualRate(BigDecimal("1200.00"))
+                nextRemoteResult = RateFetchResult.Success(BigDecimal("1140.25"), 10)
+                viewModel.refreshExchangeRate(showSuccessFeedback = true)
+
+                val settingsAfterManualRefresh = financeRepo.observeSettings().first()
+                assertTrue(settingsAfterManualRefresh.isUsingManualRate)
+                assertEquals(0, BigDecimal("1200.00").compareTo(settingsAfterManualRefresh.activeRate))
+                assertEquals(0, BigDecimal("1140.25").compareTo(settingsAfterManualRefresh.autoRate))
+
+                val manualSuccessMsg = emittedMessages.last()
+                assertTrue(manualSuccessMsg.contains("Referencia automática actualizada"))
+                assertTrue(manualSuccessMsg.contains("1.140,25"))
+                assertTrue(manualSuccessMsg.contains("tasa manual"))
+                assertTrue(manualSuccessMsg.contains("1.200,00"))
+                assertFalse(manualSuccessMsg.startsWith("Tasa actualizada:"))
+
+                // 3. Failure in manual mode: must NOT show success
+                nextRemoteResult = RateFetchResult.Failure("Sin conexión a Binance")
+                viewModel.refreshExchangeRate(showSuccessFeedback = true)
+                val manualFailMsg = emittedMessages.last()
+                assertTrue(manualFailMsg.contains("No se pudo actualizar"))
+                assertTrue(manualFailMsg.contains("Sin conexión a Binance"))
+                assertFalse(manualFailMsg.contains("actualizada"))
+
+                // 4. Failure in automatic mode: must NOT show success
+                val autoFailMsg = MainViewModel.formatRateRefreshMessage(
+                    result = RateFetchResult.Failure("Error de red"),
+                    settings = AppSettings(isManualRate = false, autoRate = BigDecimal("1140.25"))
+                )
+                assertTrue(autoFailMsg.contains("No se pudo actualizar"))
+                assertFalse(autoFailMsg.contains("actualizada"))
+
+                collector.cancel()
+            }
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `backup validation rejects duplicate IDs and invalid loan references while keeping current data intact`() = runTest {
+        // Seed existing data that MUST stay completely untouched if any import fails
+        financeRepo.saveInitialBalance(BigDecimal("450.00"))
+        financeRepo.addIncome(BigDecimal("120.00"), "Pago existente", "2026-11-10")
+        val existingLoanId = financeRepo.addLoan(
+            direction = LoanDirection.OWED_TO_ME,
+            personName = "Carlos",
+            description = "Préstamo vigente",
+            currency = CurrencyCode.USD,
+            principalAmount = BigDecimal("60.00"),
+            dateKey = "2026-11-12",
+            dueDateKey = "2026-12-20",
+            affectsInitialBalance = true,
+            exchangeRate = null
+        )
+        financeRepo.saveFixedExpense(null, "Agua", BigDecimal("15.00"), CurrencyCode.USD, 10)
+
+        val snapshotSettings = financeRepo.observeSettings().first()
+        val snapshotTxs = financeRepo.observeTransactions().first()
+        val snapshotLoans = financeRepo.observeLoans().first()
+        val snapshotFixed = financeRepo.observeFixedExpenses().first()
+
+        // Helper to run the same import path as MainViewModel (validate first, never replace on failure)
+        suspend fun attemptImport(rawJson: String): Result<Unit> {
+            val validated = backupRepo.parseAndValidate(rawJson)
+            if (validated.isFailure) {
+                return Result.failure(validated.exceptionOrNull()!!)
+            }
+            backupRepo.replaceAllData(validated.getOrThrow())
+            return Result.success(Unit)
+        }
+
+        // 1. Duplicate transaction IDs
+        val duplicateTxJson = """
+            {
+              "schemaVersion": 1,
+              "app": "SaldoClaro",
+              "exportedAtMillis": 1700000000000,
+              "settings": {
+                "initialBalanceUsd": "100.00",
+                "isInitialBalanceConfigured": true,
+                "autoRate": null,
+                "autoRateUpdatedAtMillis": null,
+                "manualRate": null,
+                "manualRateUpdatedAtMillis": null,
+                "isManualRate": false,
+                "monthlyBudgetUsd": null
+              },
+              "transactions": [
+                {
+                  "id": 7,
+                  "type": "INCOME",
+                  "description": "Pago A",
+                  "currency": "USD",
+                  "originalAmount": "50.00",
+                  "exchangeRate": null,
+                  "usdEquivalent": "50.00",
+                  "dateKey": "2026-11-01",
+                  "createdAtMillis": 1700000000001,
+                  "affectsBalance": true,
+                  "loanId": null,
+                  "fixedExpenseId": null,
+                  "fixedExpenseMonthKey": null
+                },
+                {
+                  "id": 7,
+                  "type": "EXPENSE",
+                  "description": "Gasto B",
+                  "currency": "USD",
+                  "originalAmount": "10.00",
+                  "exchangeRate": null,
+                  "usdEquivalent": "10.00",
+                  "dateKey": "2026-11-02",
+                  "createdAtMillis": 1700000000002,
+                  "affectsBalance": true,
+                  "loanId": null,
+                  "fixedExpenseId": null,
+                  "fixedExpenseMonthKey": null
+                }
+              ],
+              "loans": [],
+              "fixedExpenses": []
+            }
+        """.trimIndent()
+        val dupTxResult = attemptImport(duplicateTxJson)
+        assertTrue(dupTxResult.isFailure)
+        assertTrue(dupTxResult.exceptionOrNull()!!.message!!.contains("ID duplicado (7)"))
+
+        // 2. Duplicate loan IDs
+        val duplicateLoanJson = """
+            {
+              "schemaVersion": 1,
+              "app": "SaldoClaro",
+              "exportedAtMillis": 1700000000000,
+              "settings": {
+                "initialBalanceUsd": "100.00",
+                "isInitialBalanceConfigured": true,
+                "autoRate": null,
+                "autoRateUpdatedAtMillis": null,
+                "manualRate": null,
+                "manualRateUpdatedAtMillis": null,
+                "isManualRate": false,
+                "monthlyBudgetUsd": null
+              },
+              "transactions": [],
+              "loans": [
+                {
+                  "id": 3,
+                  "direction": "OWED_TO_ME",
+                  "personName": "Ana",
+                  "description": "Préstamo 1",
+                  "currency": "USD",
+                  "principalAmount": "20.00",
+                  "dateKey": "2026-11-01",
+                  "dueDateKey": null,
+                  "affectsInitialBalance": false,
+                  "initialExchangeRate": null,
+                  "initialUsdEquivalent": null,
+                  "createdAtMillis": 1700000000001
+                },
+                {
+                  "id": 3,
+                  "direction": "I_OWE",
+                  "personName": "Luis",
+                  "description": "Préstamo 2",
+                  "currency": "USD",
+                  "principalAmount": "30.00",
+                  "dateKey": "2026-11-02",
+                  "dueDateKey": null,
+                  "affectsInitialBalance": false,
+                  "initialExchangeRate": null,
+                  "initialUsdEquivalent": null,
+                  "createdAtMillis": 1700000000002
+                }
+              ],
+              "fixedExpenses": []
+            }
+        """.trimIndent()
+        val dupLoanResult = attemptImport(duplicateLoanJson)
+        assertTrue(dupLoanResult.isFailure)
+        assertTrue(dupLoanResult.exceptionOrNull()!!.message!!.contains("ID duplicado (3)"))
+
+        // 3. Duplicate fixed expense IDs
+        val duplicateFixedJson = """
+            {
+              "schemaVersion": 1,
+              "app": "SaldoClaro",
+              "exportedAtMillis": 1700000000000,
+              "settings": {
+                "initialBalanceUsd": "100.00",
+                "isInitialBalanceConfigured": true,
+                "autoRate": null,
+                "autoRateUpdatedAtMillis": null,
+                "manualRate": null,
+                "manualRateUpdatedAtMillis": null,
+                "isManualRate": false,
+                "monthlyBudgetUsd": null
+              },
+              "transactions": [],
+              "loans": [],
+              "fixedExpenses": [
+                {
+                  "id": 5,
+                  "name": "Internet",
+                  "amount": "30.00",
+                  "currency": "USD",
+                  "dueDayOfMonth": 15,
+                  "createdAtMillis": 1700000000001
+                },
+                {
+                  "id": 5,
+                  "name": "Luz",
+                  "amount": "10.00",
+                  "currency": "USD",
+                  "dueDayOfMonth": 20,
+                  "createdAtMillis": 1700000000002
+                }
+              ]
+            }
+        """.trimIndent()
+        val dupFixedResult = attemptImport(duplicateFixedJson)
+        assertTrue(dupFixedResult.isFailure)
+        assertTrue(dupFixedResult.exceptionOrNull()!!.message!!.contains("ID duplicado (5)"))
+
+        // 4. Transaction referencing a loanId that does not exist in loans[]
+        val danglingLoanRefJson = """
+            {
+              "schemaVersion": 1,
+              "app": "SaldoClaro",
+              "exportedAtMillis": 1700000000000,
+              "settings": {
+                "initialBalanceUsd": "100.00",
+                "isInitialBalanceConfigured": true,
+                "autoRate": null,
+                "autoRateUpdatedAtMillis": null,
+                "manualRate": null,
+                "manualRateUpdatedAtMillis": null,
+                "isManualRate": false,
+                "monthlyBudgetUsd": null
+              },
+              "transactions": [
+                {
+                  "id": 10,
+                  "type": "LOAN_PAYMENT_RECEIVED",
+                  "description": "Abono huérfano",
+                  "currency": "USD",
+                  "originalAmount": "25.00",
+                  "exchangeRate": null,
+                  "usdEquivalent": "25.00",
+                  "dateKey": "2026-11-05",
+                  "createdAtMillis": 1700000000001,
+                  "affectsBalance": true,
+                  "loanId": 999,
+                  "fixedExpenseId": null,
+                  "fixedExpenseMonthKey": null
+                }
+              ],
+              "loans": [],
+              "fixedExpenses": []
+            }
+        """.trimIndent()
+        val danglingResult = attemptImport(danglingLoanRefJson)
+        assertTrue(danglingResult.isFailure)
+        assertTrue(danglingResult.exceptionOrNull()!!.message!!.contains("préstamo inexistente"))
+
+        // 5. Loan movement with null loanId
+        val missingLoanIdJson = danglingLoanRefJson.replace("\"loanId\": 999", "\"loanId\": null")
+        val missingLoanResult = attemptImport(missingLoanIdJson)
+        assertTrue(missingLoanResult.isFailure)
+        assertTrue(missingLoanResult.exceptionOrNull()!!.message!!.contains("préstamo asociado"))
+
+        // Verify existing data remained 100% intact after all failed import attempts
+        assertEquals(snapshotSettings, financeRepo.observeSettings().first())
+        assertEquals(snapshotTxs, financeRepo.observeTransactions().first())
+        assertEquals(snapshotLoans, financeRepo.observeLoans().first())
+        assertEquals(snapshotFixed, financeRepo.observeFixedExpenses().first())
+        assertTrue(financeRepo.observeLoans().first().any { it.id == existingLoanId })
+    }
+
+    @Test
+    fun `future dates are rejected for incomes, expenses, fixed payments, and loan payments, but allowed for loan due dates`() = runTest {
+        financeRepo.saveInitialBalance(BigDecimal("300.00"))
+        val loanId = financeRepo.addLoan(
+            direction = LoanDirection.OWED_TO_ME,
+            personName = "Elena",
+            description = "Préstamo con vencimiento futuro",
+            currency = CurrencyCode.USD,
+            principalAmount = BigDecimal("50.00"),
+            dateKey = "2026-11-29",
+            dueDateKey = "2027-02-15", // Future due date MUST be allowed
+            affectsInitialBalance = true,
+            exchangeRate = null
+        )
+        val savedLoan = financeRepo.observeLoans().first().first { it.id == loanId }
+        assertEquals("2027-02-15", savedLoan.dueDateKey)
+
+        val fixedId = financeRepo.saveFixedExpense(null, "Alquiler", BigDecimal("100.00"), CurrencyCode.USD, 5)
+
+        // Future income -> rejected
+        val futureIncome = runCatching {
+            financeRepo.addIncome(BigDecimal("50.00"), "Pago futuro", "2026-11-30")
+        }
+        assertTrue(futureIncome.isFailure)
+
+        // Future expense -> rejected
+        val futureExpense = runCatching {
+            financeRepo.addExpense("Compra futura", CurrencyCode.USD, BigDecimal("10.00"), null, "2026-12-01")
+        }
+        assertTrue(futureExpense.isFailure)
+
+        // Future loan payment -> rejected
+        val futureLoanPay = runCatching {
+            financeRepo.addLoanPayment(loanId, BigDecimal("10.00"), null, "2026-12-02", "Abono futuro")
+        }
+        assertTrue(futureLoanPay.isFailure)
+
+        // Future fixed expense payment -> rejected
+        val futureFixedPay = financeRepo.markFixedExpensePaid(
+            fixedExpenseId = fixedId,
+            monthKey = "2026-11",
+            confirmedAmount = BigDecimal("100.00"),
+            confirmedDateKey = "2026-12-01",
+            confirmedRate = null
+        )
+        assertTrue(futureFixedPay.isFailure)
+
+        // Today's date -> allowed
+        financeRepo.addIncome(BigDecimal("25.00"), "Pago hoy", "2026-11-29")
+        financeRepo.addExpense("Gasto hoy", CurrencyCode.USD, BigDecimal("5.00"), null, "2026-11-29")
+        financeRepo.addLoanPayment(loanId, BigDecimal("10.00"), null, "2026-11-29", "Abono hoy")
+        assertTrue(
+            financeRepo.markFixedExpensePaid(fixedId, "2026-11", BigDecimal("100.00"), "2026-11-29", null).isSuccess
+        )
+    }
 }
 
 private class InMemoryFinanceStore {
@@ -444,13 +817,16 @@ private class InMemoryFinanceStore {
         }
     }
 
-    fun createFinanceRepository(): RoomFinanceRepository =
+    fun createFinanceRepository(
+        todayProvider: () -> String = { "2026-11-29" }
+    ): RoomFinanceRepository =
         RoomFinanceRepository(
             settingsDao = settingsDao,
             transactionDao = transactionDao,
             loanDao = loanDao,
             fixedExpenseDao = fixedExpenseDao,
-            runInTransaction = { block -> block() }
+            runInTransaction = { block -> block() },
+            todayProvider = todayProvider
         )
 
     fun createBackupRepository(moshi: Moshi): BackupRepository =

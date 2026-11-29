@@ -51,6 +51,10 @@ object DateUtils {
         return day in 1..maxDay
     }
 
+    fun isFutureDate(dateKey: String, todayKey: String = todayKey()): Boolean {
+        return isValidDateKey(dateKey) && dateKey > todayKey
+    }
+
     fun isValidMonthKey(monthKey: String): Boolean {
         val regex = Regex("^\\d{4}-\\d{2}$")
         if (!regex.matches(monthKey)) return false

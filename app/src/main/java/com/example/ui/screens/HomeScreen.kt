@@ -4,10 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,8 +45,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.example.ui.MainUiState
 import com.example.ui.components.BankingCard
@@ -223,67 +227,115 @@ private fun HeroBalanceCard(
                     )
                 }
                 Spacer(modifier = Modifier.height(18.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = onAddIncome,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = BankingNavy
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("home_add_income_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Agregar ingreso",
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onAddExpense,
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = Color.White.copy(alpha = 0.14f),
-                            contentColor = Color.White
-                        ),
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            Color.White.copy(alpha = 0.45f)
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("home_add_expense_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Remove,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Agregar gasto",
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1
-                        )
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val textMeasurer = rememberTextMeasurer()
+                    val density = LocalDensity.current
+                    val labelStyle = MaterialTheme.typography.labelLarge
+                    val incomeTextPx = textMeasurer.measure("Agregar ingreso", style = labelStyle).size.width
+                    val expenseTextPx = textMeasurer.measure("Agregar gasto", style = labelStyle).size.width
+                    val widestTextDp = with(density) { maxOf(incomeTextPx, expenseTextPx).toDp() }
+                    // Icon (18.dp) + gap (6.dp) + horizontal padding (24.dp) + extra breathing room (12.dp)
+                    val requiredHalfWidth = widestTextDp + 60.dp
+                    val fitsSideBySide = (requiredHalfWidth * 2 + 10.dp) <= maxWidth
+
+                    if (fitsSideBySide) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HeroIncomeButton(
+                                onClick = onAddIncome,
+                                modifier = Modifier.weight(1f)
+                            )
+                            HeroExpenseButton(
+                                onClick = onAddExpense,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HeroIncomeButton(
+                                onClick = onAddIncome,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            HeroExpenseButton(
+                                onClick = onAddExpense,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HeroIncomeButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Button(
+        onClick = onClick,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Color.White,
+            contentColor = BankingNavy
+        ),
+        shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .testTag("home_add_income_button")
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Add,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = "Agregar ingreso",
+            style = MaterialTheme.typography.labelLarge,
+            softWrap = true
+        )
+    }
+}
+
+@Composable
+private fun HeroExpenseButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedButton(
+        onClick = onClick,
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = Color.White.copy(alpha = 0.14f),
+            contentColor = Color.White
+        ),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            Color.White.copy(alpha = 0.45f)
+        ),
+        shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .testTag("home_add_expense_button")
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Remove,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = "Agregar gasto",
+            style = MaterialTheme.typography.labelLarge,
+            softWrap = true
+        )
     }
 }
 

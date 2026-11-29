@@ -28,7 +28,6 @@ import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,13 +35,13 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +60,7 @@ import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.LoansComparisonChart
+import com.example.ui.components.SaldoFilterChip
 import com.example.ui.components.StatusPill
 import com.example.ui.components.WarningBanner
 import com.example.ui.theme.AppBackground
@@ -116,10 +116,18 @@ fun LoansScreen(
     onDeleteLoan: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedFilter by remember { mutableStateOf(LoanFilter.ALL) }
-    var showNewLoanDialog by remember { mutableStateOf(false) }
-    var loanForPayment by remember { mutableStateOf<LoanRecord?>(null) }
-    var loanToDelete by remember { mutableStateOf<LoanRecord?>(null) }
+    var selectedFilterName by rememberSaveable { mutableStateOf(LoanFilter.ALL.name) }
+    var showNewLoanDialog by rememberSaveable { mutableStateOf(false) }
+    var loanIdForPayment by rememberSaveable { mutableStateOf<Long?>(null) }
+    var loanIdToDelete by rememberSaveable { mutableStateOf<Long?>(null) }
+
+    val selectedFilter = LoanFilter.entries.firstOrNull { it.name == selectedFilterName } ?: LoanFilter.ALL
+    val loanForPayment = remember(loanIdForPayment, uiState.loans) {
+        loanIdForPayment?.let { id -> uiState.loans.firstOrNull { it.id == id } }
+    }
+    val loanToDelete = remember(loanIdToDelete, uiState.loans) {
+        loanIdToDelete?.let { id -> uiState.loans.firstOrNull { it.id == id } }
+    }
 
     val filteredLoans = remember(uiState.loans, selectedFilter) {
         uiState.loans.filter { loan ->
@@ -194,10 +202,10 @@ fun LoansScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 LoanFilter.entries.forEach { filter ->
-                    FilterChip(
+                    SaldoFilterChip(
                         selected = selectedFilter == filter,
-                        onClick = { selectedFilter = filter },
-                        label = { Text(filter.label) },
+                        onClick = { selectedFilterName = filter.name },
+                        label = filter.label,
                         modifier = Modifier.testTag("loans_filter_${filter.name.lowercase()}")
                     )
                 }
@@ -220,8 +228,8 @@ fun LoansScreen(
                 LoanCardItem(
                     loan = loan,
                     activeRate = uiState.settings.activeRate,
-                    onRegisterPayment = { loanForPayment = loan },
-                    onDelete = { loanToDelete = loan }
+                    onRegisterPayment = { loanIdForPayment = loan.id },
+                    onDelete = { loanIdToDelete = loan.id }
                 )
             }
         }
@@ -245,10 +253,10 @@ fun LoansScreen(
             activeRate = uiState.settings.activeRate,
             onSave = { amount, rate, dateKey, note ->
                 onAddLoanPayment(loan.id, amount, rate, dateKey, note) {
-                    loanForPayment = null
+                    loanIdForPayment = null
                 }
             },
-            onDismiss = { loanForPayment = null }
+            onDismiss = { loanIdForPayment = null }
         )
     }
 
@@ -258,9 +266,9 @@ fun LoansScreen(
             message = "¿Seguro que deseas eliminar el préstamo de ${loan.personName}? Se eliminarán también sus movimientos y abonos del historial y se recalculará el saldo.",
             onConfirm = {
                 onDeleteLoan(loan.id)
-                loanToDelete = null
+                loanIdToDelete = null
             },
-            onDismiss = { loanToDelete = null }
+            onDismiss = { loanIdToDelete = null }
         )
     }
 }
@@ -272,7 +280,7 @@ private fun LoanCardItem(
     onRegisterPayment: () -> Unit,
     onDelete: () -> Unit
 ) {
-    var expandedPayments by remember { mutableStateOf(false) }
+    var expandedPayments by rememberSaveable(loan.id) { mutableStateOf(false) }
 
     val directionLabel = if (loan.direction == LoanDirection.OWED_TO_ME) "Me deben" else "Yo debo"
     val directionColor = if (loan.direction == LoanDirection.OWED_TO_ME) IncomeGreen else ExpenseRed
@@ -505,18 +513,20 @@ private fun NewLoanDialog(
     onDismiss: () -> Unit
 ) {
     val todayKey = remember { DateUtils.todayKey() }
-    var direction by remember { mutableStateOf(LoanDirection.OWED_TO_ME) }
-    var personName by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    var currency by remember { mutableStateOf(CurrencyCode.USD) }
-    var amountInput by remember { mutableStateOf("") }
-    var dateKey by remember { mutableStateOf(todayKey) }
-    var dueDateKey by remember { mutableStateOf<String?>(null) }
-    var isPreviousDebt by remember { mutableStateOf(false) }
-    var rateInput by remember {
+    var directionName by rememberSaveable { mutableStateOf(LoanDirection.OWED_TO_ME.name) }
+    val direction = LoanDirection.fromStringOrNull(directionName) ?: LoanDirection.OWED_TO_ME
+    var personName by rememberSaveable { mutableStateOf("") }
+    var description by rememberSaveable { mutableStateOf("") }
+    var currencyName by rememberSaveable { mutableStateOf(CurrencyCode.USD.name) }
+    val currency = CurrencyCode.fromStringOrNull(currencyName) ?: CurrencyCode.USD
+    var amountInput by rememberSaveable { mutableStateOf("") }
+    var dateKey by rememberSaveable { mutableStateOf(todayKey) }
+    var dueDateKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var isPreviousDebt by rememberSaveable { mutableStateOf(false) }
+    var rateInput by rememberSaveable {
         mutableStateOf(activeRate?.let { MoneyFormatter.toEditableString(it) } ?: "")
     }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var errorText by rememberSaveable { mutableStateOf<String?>(null) }
 
     val affectsBalance = !isPreviousDebt
     val parsedAmount = MoneyFormatter.parsePositiveAmount(amountInput)
@@ -535,18 +545,18 @@ private fun NewLoanDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FilterChip(
+                    SaldoFilterChip(
                         selected = direction == LoanDirection.OWED_TO_ME,
-                        onClick = { direction = LoanDirection.OWED_TO_ME },
-                        label = { Text("Me deben") },
+                        onClick = { directionName = LoanDirection.OWED_TO_ME.name },
+                        label = "Me deben",
                         modifier = Modifier
                             .weight(1f)
                             .testTag("loan_dir_owed_to_me")
                     )
-                    FilterChip(
+                    SaldoFilterChip(
                         selected = direction == LoanDirection.I_OWE,
-                        onClick = { direction = LoanDirection.I_OWE },
-                        label = { Text("Yo debo") },
+                        onClick = { directionName = LoanDirection.I_OWE.name },
+                        label = "Yo debo",
                         modifier = Modifier
                             .weight(1f)
                             .testTag("loan_dir_i_owe")
@@ -585,21 +595,21 @@ private fun NewLoanDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FilterChip(
+                    SaldoFilterChip(
                         selected = currency == CurrencyCode.USD,
-                        onClick = { currency = CurrencyCode.USD },
-                        label = { Text("Dólares (USD)") },
+                        onClick = { currencyName = CurrencyCode.USD.name },
+                        label = "Dólares (USD)",
                         modifier = Modifier.weight(1f)
                     )
-                    FilterChip(
+                    SaldoFilterChip(
                         selected = currency == CurrencyCode.VES,
                         onClick = {
-                            currency = CurrencyCode.VES
+                            currencyName = CurrencyCode.VES.name
                             if (rateInput.isBlank() && activeRate != null) {
                                 rateInput = MoneyFormatter.toEditableString(activeRate)
                             }
                         },
-                        label = { Text("Bolívares (Bs)") },
+                        label = "Bolívares (Bs)",
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -622,7 +632,9 @@ private fun NewLoanDialog(
                 DatePickerField(
                     label = "Fecha del préstamo",
                     dateKey = dateKey,
-                    onDateSelected = { dateKey = it }
+                    onDateSelected = { dateKey = it },
+                    allowFutureDates = true,
+                    testTag = "loan_date_field"
                 )
 
                 DatePickerField(
@@ -630,7 +642,9 @@ private fun NewLoanDialog(
                     dateKey = dueDateKey,
                     onDateSelected = { dueDateKey = it },
                     allowClear = true,
-                    onClear = { dueDateKey = null }
+                    onClear = { dueDateKey = null },
+                    allowFutureDates = true,
+                    testTag = "loan_due_date_field"
                 )
 
                 Row(
@@ -736,13 +750,15 @@ private fun LoanPaymentDialog(
     onDismiss: () -> Unit
 ) {
     val todayKey = remember { DateUtils.todayKey() }
-    var amountInput by remember { mutableStateOf(MoneyFormatter.toEditableString(loan.pendingAmount)) }
-    var dateKey by remember { mutableStateOf(todayKey) }
-    var rateInput by remember {
+    var amountInput by rememberSaveable(loan.id) {
+        mutableStateOf(MoneyFormatter.toEditableString(loan.pendingAmount))
+    }
+    var dateKey by rememberSaveable(loan.id) { mutableStateOf(todayKey) }
+    var rateInput by rememberSaveable(loan.id) {
         mutableStateOf(activeRate?.let { MoneyFormatter.toEditableString(it) } ?: "")
     }
-    var note by remember { mutableStateOf("") }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var note by rememberSaveable(loan.id) { mutableStateOf("") }
+    var errorText by rememberSaveable(loan.id) { mutableStateOf<String?>(null) }
 
     val parsedAmount = MoneyFormatter.parsePositiveAmount(amountInput)
     val parsedRate = MoneyFormatter.parsePositiveAmount(rateInput)
@@ -789,7 +805,12 @@ private fun LoanPaymentDialog(
                 DatePickerField(
                     label = "Fecha del abono",
                     dateKey = dateKey,
-                    onDateSelected = { dateKey = it }
+                    onDateSelected = {
+                        dateKey = it
+                        errorText = null
+                    },
+                    allowFutureDates = false,
+                    testTag = "loan_payment_date_field"
                 )
                 if (loan.currency == CurrencyCode.VES) {
                     if (activeRate == null && rateInput.isBlank()) {
@@ -842,6 +863,8 @@ private fun LoanPaymentDialog(
                         amount == null -> errorText = "Ingresa un monto válido mayor que cero."
                         amount > loan.pendingAmount ->
                             errorText = "El abono no puede superar el monto pendiente ($pendingLabel)."
+                        DateUtils.isFutureDate(dateKey) ->
+                            errorText = "No se permiten fechas futuras."
                         loan.currency == CurrencyCode.VES && rate == null ->
                             errorText = "Ingresa una tasa válida mayor que cero."
                         else -> onSave(amount, rate, dateKey, note.trim().ifEmpty { null })

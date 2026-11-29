@@ -13,7 +13,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -23,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -46,12 +46,12 @@ fun IncomeFormDialog(
     onSave: (amountUsdt: BigDecimal, description: String, dateKey: String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var amountInput by remember {
+    var amountInput by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.let { MoneyFormatter.toEditableString(it.originalAmount) } ?: "")
     }
-    var description by remember { mutableStateOf(existing?.description ?: "") }
-    var dateKey by remember { mutableStateOf(existing?.dateKey ?: DateUtils.todayKey()) }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var description by rememberSaveable(existing?.id) { mutableStateOf(existing?.description ?: "") }
+    var dateKey by rememberSaveable(existing?.id) { mutableStateOf(existing?.dateKey ?: DateUtils.todayKey()) }
+    var errorText by rememberSaveable(existing?.id) { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -104,7 +104,11 @@ fun IncomeFormDialog(
                 DatePickerField(
                     label = "Fecha",
                     dateKey = dateKey,
-                    onDateSelected = { dateKey = it },
+                    onDateSelected = {
+                        dateKey = it
+                        errorText = null
+                    },
+                    allowFutureDates = false,
                     testTag = "income_date_field"
                 )
                 if (errorText != null) {
@@ -119,6 +123,7 @@ fun IncomeFormDialog(
                     when {
                         amount == null -> errorText = "Ingresa un monto válido mayor que cero."
                         description.trim().isEmpty() -> errorText = "Indica de quién o por qué recibiste el pago."
+                        DateUtils.isFutureDate(dateKey) -> errorText = "No se permiten fechas futuras."
                         else -> onSave(amount, description.trim(), dateKey)
                     }
                 },
@@ -149,13 +154,16 @@ fun ExpenseFormDialog(
     onDismiss: () -> Unit
 ) {
     val todayKey = remember { DateUtils.todayKey() }
-    var description by remember { mutableStateOf(existing?.description ?: "") }
-    var currency by remember { mutableStateOf(existing?.currency ?: CurrencyCode.VES) }
-    var amountInput by remember {
+    var description by rememberSaveable(existing?.id) { mutableStateOf(existing?.description ?: "") }
+    var currencyName by rememberSaveable(existing?.id) {
+        mutableStateOf((existing?.currency ?: CurrencyCode.VES).name)
+    }
+    val currency = CurrencyCode.fromStringOrNull(currencyName) ?: CurrencyCode.VES
+    var amountInput by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.let { MoneyFormatter.toEditableString(it.originalAmount) } ?: "")
     }
-    var dateKey by remember { mutableStateOf(existing?.dateKey ?: todayKey) }
-    var rateInput by remember {
+    var dateKey by rememberSaveable(existing?.id) { mutableStateOf(existing?.dateKey ?: todayKey) }
+    var rateInput by rememberSaveable(existing?.id) {
         mutableStateOf(
             when {
                 existing?.exchangeRate != null -> MoneyFormatter.toEditableString(existing.exchangeRate)
@@ -164,7 +172,7 @@ fun ExpenseFormDialog(
             }
         )
     }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var errorText by rememberSaveable(existing?.id) { mutableStateOf<String?>(null) }
 
     val parsedAmount = MoneyFormatter.parsePositiveAmount(amountInput)
     val parsedRate = MoneyFormatter.parsePositiveAmount(rateInput)
@@ -212,27 +220,27 @@ fun ExpenseFormDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    FilterChip(
+                    SaldoFilterChip(
                         selected = currency == CurrencyCode.VES,
                         onClick = {
-                            currency = CurrencyCode.VES
+                            currencyName = CurrencyCode.VES.name
                             if (rateInput.isBlank() && activeRate != null) {
                                 rateInput = MoneyFormatter.toEditableString(activeRate)
                             }
                             errorText = null
                         },
-                        label = { Text("Bolívares (Bs)") },
+                        label = "Bolívares (Bs)",
                         modifier = Modifier
                             .weight(1f)
                             .testTag("expense_currency_ves")
                     )
-                    FilterChip(
+                    SaldoFilterChip(
                         selected = currency == CurrencyCode.USD,
                         onClick = {
-                            currency = CurrencyCode.USD
+                            currencyName = CurrencyCode.USD.name
                             errorText = null
                         },
-                        label = { Text("Dólares (USD)") },
+                        label = "Dólares (USD)",
                         modifier = Modifier
                             .weight(1f)
                             .testTag("expense_currency_usd")
@@ -258,7 +266,11 @@ fun ExpenseFormDialog(
                 DatePickerField(
                     label = "Fecha",
                     dateKey = dateKey,
-                    onDateSelected = { dateKey = it },
+                    onDateSelected = {
+                        dateKey = it
+                        errorText = null
+                    },
+                    allowFutureDates = false,
                     testTag = "expense_date_field"
                 )
 
@@ -341,6 +353,8 @@ fun ExpenseFormDialog(
                             errorText = "Escribe en qué gastaste el dinero."
                         amount == null ->
                             errorText = "Ingresa un monto válido mayor que cero."
+                        DateUtils.isFutureDate(dateKey) ->
+                            errorText = "No se permiten fechas futuras."
                         currency == CurrencyCode.VES && rate == null ->
                             errorText = "Ingresa una tasa válida mayor que cero antes de guardar un gasto en bolívares."
                         else -> onSave(description.trim(), currency, amount, rate, dateKey)
@@ -366,13 +380,15 @@ fun EditLoanPaymentDialog(
     onDismiss: () -> Unit
 ) {
     val todayKey = remember { DateUtils.todayKey() }
-    var description by remember { mutableStateOf(existing.description) }
-    var amountInput by remember { mutableStateOf(MoneyFormatter.toEditableString(existing.originalAmount)) }
-    var rateInput by remember {
+    var description by rememberSaveable(existing.id) { mutableStateOf(existing.description) }
+    var amountInput by rememberSaveable(existing.id) {
+        mutableStateOf(MoneyFormatter.toEditableString(existing.originalAmount))
+    }
+    var rateInput by rememberSaveable(existing.id) {
         mutableStateOf(existing.exchangeRate?.let { MoneyFormatter.toEditableString(it) } ?: "")
     }
-    var dateKey by remember { mutableStateOf(existing.dateKey) }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var dateKey by rememberSaveable(existing.id) { mutableStateOf(existing.dateKey) }
+    var errorText by rememberSaveable(existing.id) { mutableStateOf<String?>(null) }
 
     val parsedAmount = MoneyFormatter.parsePositiveAmount(amountInput)
     val parsedRate = MoneyFormatter.parsePositiveAmount(rateInput)
@@ -412,7 +428,12 @@ fun EditLoanPaymentDialog(
                 DatePickerField(
                     label = "Fecha",
                     dateKey = dateKey,
-                    onDateSelected = { dateKey = it }
+                    onDateSelected = {
+                        dateKey = it
+                        errorText = null
+                    },
+                    allowFutureDates = false,
+                    testTag = "edit_loan_payment_date_field"
                 )
                 if (existing.currency == CurrencyCode.VES) {
                     if (dateKey != todayKey) {
@@ -454,6 +475,7 @@ fun EditLoanPaymentDialog(
                     when {
                         description.trim().isEmpty() -> errorText = "La descripción es obligatoria."
                         amount == null -> errorText = "Ingresa un monto válido mayor que cero."
+                        DateUtils.isFutureDate(dateKey) -> errorText = "No se permiten fechas futuras."
                         existing.currency == CurrencyCode.VES && rate == null ->
                             errorText = "Ingresa una tasa válida mayor que cero."
                         else -> onSave(amount, rate, dateKey, description.trim())

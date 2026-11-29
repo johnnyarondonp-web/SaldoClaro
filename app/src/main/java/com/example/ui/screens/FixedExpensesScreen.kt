@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,7 +27,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,11 +58,11 @@ import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MonthSelectorBar
+import com.example.ui.components.SaldoFilterChip
 import com.example.ui.components.StatusPill
 import com.example.ui.components.WarningBanner
 import com.example.ui.theme.AppBackground
 import com.example.ui.theme.BankingBlue
-import com.example.ui.theme.BankingBlueSoft
 import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.ExpenseRedBg
 import com.example.ui.theme.IncomeGreen
@@ -102,11 +101,11 @@ fun FixedExpensesScreen(
     ) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedMonthKey by remember { mutableStateOf(DateUtils.currentMonthKey()) }
-    var showFormDialog by remember { mutableStateOf(false) }
-    var editingItem by remember { mutableStateOf<FixedExpenseItem?>(null) }
-    var itemToPay by remember { mutableStateOf<FixedExpenseMonthView?>(null) }
-    var itemToDelete by remember { mutableStateOf<FixedExpenseItem?>(null) }
+    var selectedMonthKey by rememberSaveable { mutableStateOf(DateUtils.currentMonthKey()) }
+    var showFormDialog by rememberSaveable { mutableStateOf(false) }
+    var editingItemId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var itemIdToPay by rememberSaveable { mutableStateOf<Long?>(null) }
+    var itemIdToDelete by rememberSaveable { mutableStateOf<Long?>(null) }
 
     val monthViews = remember(uiState.fixedExpenses, uiState.transactions, selectedMonthKey) {
         FinanceCalculator.buildFixedExpensesForMonth(
@@ -114,6 +113,16 @@ fun FixedExpensesScreen(
             uiState.transactions,
             selectedMonthKey
         )
+    }
+
+    val editingItem = remember(editingItemId, uiState.fixedExpenses) {
+        editingItemId?.let { id -> uiState.fixedExpenses.firstOrNull { it.id == id } }
+    }
+    val itemToPay = remember(itemIdToPay, monthViews) {
+        itemIdToPay?.let { id -> monthViews.firstOrNull { it.item.id == id } }
+    }
+    val itemToDelete = remember(itemIdToDelete, uiState.fixedExpenses) {
+        itemIdToDelete?.let { id -> uiState.fixedExpenses.firstOrNull { it.id == id } }
     }
 
     val overdueCount = monthViews.count { it.status == FixedExpenseStatus.OVERDUE }
@@ -138,7 +147,7 @@ fun FixedExpensesScreen(
             actions = {
                 IconButton(
                     onClick = {
-                        editingItem = null
+                        editingItemId = null
                         showFormDialog = true
                     },
                     modifier = Modifier.testTag("fixed_add_button")
@@ -204,12 +213,12 @@ fun FixedExpensesScreen(
                 ) { view ->
                     FixedExpenseCard(
                         view = view,
-                        onMarkPaid = { itemToPay = view },
+                        onMarkPaid = { itemIdToPay = view.item.id },
                         onEdit = {
-                            editingItem = view.item
+                            editingItemId = view.item.id
                             showFormDialog = true
                         },
-                        onDelete = { itemToDelete = view.item }
+                        onDelete = { itemIdToDelete = view.item.id }
                     )
                 }
             }
@@ -222,12 +231,12 @@ fun FixedExpensesScreen(
             onSave = { name, amount, currency, dueDay ->
                 onSaveFixedExpense(editingItem?.id, name, amount, currency, dueDay) {
                     showFormDialog = false
-                    editingItem = null
+                    editingItemId = null
                 }
             },
             onDismiss = {
                 showFormDialog = false
-                editingItem = null
+                editingItemId = null
             }
         )
     }
@@ -238,10 +247,10 @@ fun FixedExpensesScreen(
             activeRate = uiState.settings.activeRate,
             onConfirm = { amount, dateKey, rate ->
                 onMarkPaid(view.item.id, view.monthKey, amount, dateKey, rate) {
-                    itemToPay = null
+                    itemIdToPay = null
                 }
             },
-            onDismiss = { itemToPay = null }
+            onDismiss = { itemIdToPay = null }
         )
     }
 
@@ -251,9 +260,9 @@ fun FixedExpensesScreen(
             message = "¿Eliminar \"${item.name}\" de la lista de gastos fijos? Los pagos ya registrados en meses anteriores permanecerán en el historial.",
             onConfirm = {
                 onDeleteFixedExpense(item.id)
-                itemToDelete = null
+                itemIdToDelete = null
             },
-            onDismiss = { itemToDelete = null }
+            onDismiss = { itemIdToDelete = null }
         )
     }
 }
@@ -362,13 +371,18 @@ private fun FixedExpenseFormDialog(
     onSave: (name: String, amount: BigDecimal, currency: CurrencyCode, dueDay: Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var name by remember { mutableStateOf(existing?.name ?: "") }
-    var amountInput by remember {
+    var name by rememberSaveable(existing?.id) { mutableStateOf(existing?.name ?: "") }
+    var amountInput by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.let { MoneyFormatter.toEditableString(it.amount) } ?: "")
     }
-    var currency by remember { mutableStateOf(existing?.currency ?: CurrencyCode.USD) }
-    var dueDayInput by remember { mutableStateOf(existing?.dueDayOfMonth?.toString() ?: "1") }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var currencyName by rememberSaveable(existing?.id) {
+        mutableStateOf((existing?.currency ?: CurrencyCode.USD).name)
+    }
+    val currency = CurrencyCode.fromStringOrNull(currencyName) ?: CurrencyCode.USD
+    var dueDayInput by rememberSaveable(existing?.id) {
+        mutableStateOf(existing?.dueDayOfMonth?.toString() ?: "1")
+    }
+    var errorText by rememberSaveable(existing?.id) { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -401,16 +415,16 @@ private fun FixedExpenseFormDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FilterChip(
+                    SaldoFilterChip(
                         selected = currency == CurrencyCode.USD,
-                        onClick = { currency = CurrencyCode.USD },
-                        label = { Text("Dólares (USD)") },
+                        onClick = { currencyName = CurrencyCode.USD.name },
+                        label = "Dólares (USD)",
                         modifier = Modifier.weight(1f)
                     )
-                    FilterChip(
+                    SaldoFilterChip(
                         selected = currency == CurrencyCode.VES,
-                        onClick = { currency = CurrencyCode.VES },
-                        label = { Text("Bolívares (Bs)") },
+                        onClick = { currencyName = CurrencyCode.VES.name },
+                        label = "Bolívares (Bs)",
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -479,12 +493,14 @@ private fun ConfirmFixedPaymentDialog(
 ) {
     val item = view.item
     val todayKey = remember { DateUtils.todayKey() }
-    var amountInput by remember { mutableStateOf(MoneyFormatter.toEditableString(item.amount)) }
-    var dateKey by remember { mutableStateOf(todayKey) }
-    var rateInput by remember {
+    var amountInput by rememberSaveable(item.id, view.monthKey) {
+        mutableStateOf(MoneyFormatter.toEditableString(item.amount))
+    }
+    var dateKey by rememberSaveable(item.id, view.monthKey) { mutableStateOf(todayKey) }
+    var rateInput by rememberSaveable(item.id, view.monthKey) {
         mutableStateOf(activeRate?.let { MoneyFormatter.toEditableString(it) } ?: "")
     }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var errorText by rememberSaveable(item.id, view.monthKey) { mutableStateOf<String?>(null) }
 
     val parsedAmount = MoneyFormatter.parsePositiveAmount(amountInput)
     val parsedRate = MoneyFormatter.parsePositiveAmount(rateInput)
@@ -518,7 +534,12 @@ private fun ConfirmFixedPaymentDialog(
                 DatePickerField(
                     label = "Fecha de pago",
                     dateKey = dateKey,
-                    onDateSelected = { dateKey = it }
+                    onDateSelected = {
+                        dateKey = it
+                        errorText = null
+                    },
+                    allowFutureDates = false,
+                    testTag = "fixed_payment_date_field"
                 )
                 if (item.currency == CurrencyCode.VES) {
                     if (activeRate == null && rateInput.isBlank()) {
@@ -562,6 +583,7 @@ private fun ConfirmFixedPaymentDialog(
                     } else null
                     when {
                         amount == null -> errorText = "Ingresa un monto válido mayor que cero."
+                        DateUtils.isFutureDate(dateKey) -> errorText = "No se permiten fechas futuras."
                         item.currency == CurrencyCode.VES && rate == null ->
                             errorText = "Ingresa una tasa válida mayor que cero."
                         else -> onConfirm(amount, dateKey, rate)

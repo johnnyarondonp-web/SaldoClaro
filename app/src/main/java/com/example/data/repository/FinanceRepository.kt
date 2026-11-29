@@ -109,19 +109,22 @@ class RoomFinanceRepository(
     private val loanDao: com.example.data.local.LoanDao,
     private val fixedExpenseDao: com.example.data.local.FixedExpenseDao,
     private val runInTransaction: suspend (suspend () -> Unit) -> Unit,
-    private val clock: () -> Long = { System.currentTimeMillis() }
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    private val todayProvider: () -> String = { DateUtils.todayKey() }
 ) : FinanceRepository {
 
     constructor(
         database: AppDatabase,
-        clock: () -> Long = { System.currentTimeMillis() }
+        clock: () -> Long = { System.currentTimeMillis() },
+        todayProvider: () -> String = { DateUtils.todayKey() }
     ) : this(
         settingsDao = database.appSettingsDao(),
         transactionDao = database.transactionDao(),
         loanDao = database.loanDao(),
         fixedExpenseDao = database.fixedExpenseDao(),
         runInTransaction = { block -> database.withTransaction { block() } },
-        clock = clock
+        clock = clock,
+        todayProvider = todayProvider
     )
 
     override fun observeSettings(): Flow<AppSettings> =
@@ -245,6 +248,7 @@ class RoomFinanceRepository(
         val cleanDescription = description.trim()
         require(cleanDescription.isNotEmpty()) { "La descripción es obligatoria" }
         require(DateUtils.isValidDateKey(dateKey)) { "Fecha inválida" }
+        require(!DateUtils.isFutureDate(dateKey, todayProvider())) { "No se permiten fechas futuras" }
 
         return transactionDao.insert(
             TransactionEntity(
@@ -271,6 +275,7 @@ class RoomFinanceRepository(
         val cleanDescription = description.trim()
         require(cleanDescription.isNotEmpty()) { "La descripción es obligatoria" }
         require(DateUtils.isValidDateKey(dateKey)) { "Fecha inválida" }
+        require(!DateUtils.isFutureDate(dateKey, todayProvider())) { "No se permiten fechas futuras" }
 
         val existing = transactionDao.getById(id) ?: return
         transactionDao.update(
@@ -298,6 +303,7 @@ class RoomFinanceRepository(
         require(cleanDescription.isNotEmpty()) { "Indica en qué gastaste el dinero" }
         require(originalAmount > BigDecimal.ZERO) { "El monto debe ser mayor que cero" }
         require(DateUtils.isValidDateKey(dateKey)) { "Fecha inválida" }
+        require(!DateUtils.isFutureDate(dateKey, todayProvider())) { "No se permiten fechas futuras" }
 
         val (storedRate, usdEquiv) = computeUsdEquivalent(currency, originalAmount, exchangeRate)
         return transactionDao.insert(
@@ -329,6 +335,7 @@ class RoomFinanceRepository(
         require(cleanDescription.isNotEmpty()) { "Indica en qué gastaste el dinero" }
         require(originalAmount > BigDecimal.ZERO) { "El monto debe ser mayor que cero" }
         require(DateUtils.isValidDateKey(dateKey)) { "Fecha inválida" }
+        require(!DateUtils.isFutureDate(dateKey, todayProvider())) { "No se permiten fechas futuras" }
 
         val existing = transactionDao.getById(id) ?: return
         val (storedRate, usdEquiv) = computeUsdEquivalent(currency, originalAmount, exchangeRate)
@@ -456,6 +463,7 @@ class RoomFinanceRepository(
     ): Long {
         require(amountInLoanCurrency > BigDecimal.ZERO) { "El abono debe ser mayor que cero" }
         require(DateUtils.isValidDateKey(dateKey)) { "Fecha inválida" }
+        require(!DateUtils.isFutureDate(dateKey, todayProvider())) { "No se permiten fechas futuras" }
 
         val loan = loanDao.getById(loanId) ?: throw IllegalArgumentException("Préstamo no encontrado")
         val direction = LoanDirection.fromStringOrNull(loan.direction)
@@ -516,6 +524,7 @@ class RoomFinanceRepository(
     ) {
         require(amountInLoanCurrency > BigDecimal.ZERO) { "El abono debe ser mayor que cero" }
         require(DateUtils.isValidDateKey(dateKey)) { "Fecha inválida" }
+        require(!DateUtils.isFutureDate(dateKey, todayProvider())) { "No se permiten fechas futuras" }
         val cleanDesc = description.trim()
         require(cleanDesc.isNotEmpty()) { "La descripción es obligatoria" }
 
@@ -612,6 +621,7 @@ class RoomFinanceRepository(
         return try {
             require(DateUtils.isValidMonthKey(monthKey)) { "Mes inválido" }
             require(DateUtils.isValidDateKey(confirmedDateKey)) { "Fecha inválida" }
+            require(!DateUtils.isFutureDate(confirmedDateKey, todayProvider())) { "No se permiten fechas futuras" }
             require(confirmedAmount > BigDecimal.ZERO) { "El monto debe ser mayor que cero" }
 
             var txId = 0L

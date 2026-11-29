@@ -222,11 +222,49 @@ class BackupRepository(
                 }
             }
 
-            // Validate transactions
-            for (tx in payload.transactions) {
-                if (TransactionType.fromStringOrNull(tx.type) == null) {
-                    return Result.failure(IllegalArgumentException("Tipo de movimiento inválido: ${tx.type}"))
+            // Validate loans first so transaction loanId references can be verified against existing loan IDs
+            val seenLoanIds = HashSet<Long>(payload.loans.size)
+            for (loan in payload.loans) {
+                if (!seenLoanIds.add(loan.id)) {
+                    return Result.failure(
+                        IllegalArgumentException(
+                            "El respaldo contiene préstamos con ID duplicado (${loan.id}). No se modificaron tus datos."
+                        )
+                    )
                 }
+                if (LoanDirection.fromStringOrNull(loan.direction) == null) {
+                    return Result.failure(IllegalArgumentException("Tipo de préstamo inválido: ${loan.direction}"))
+                }
+                if (CurrencyCode.fromStringOrNull(loan.currency) == null) {
+                    return Result.failure(IllegalArgumentException("Moneda de préstamo inválida: ${loan.currency}"))
+                }
+                val principal = MoneyFormatter.parseStrictDecimal(loan.principalAmount)
+                if (principal == null || principal <= BigDecimal.ZERO) {
+                    return Result.failure(IllegalArgumentException("Monto inválido en préstamo de '${loan.personName}'."))
+                }
+                if (loan.personName.isBlank() || loan.description.isBlank()) {
+                    return Result.failure(IllegalArgumentException("Hay un préstamo con datos incompletos."))
+                }
+                if (!DateUtils.isValidDateKey(loan.dateKey)) {
+                    return Result.failure(IllegalArgumentException("Fecha inválida en préstamo de '${loan.personName}'."))
+                }
+                if (loan.dueDateKey != null && !DateUtils.isValidDateKey(loan.dueDateKey)) {
+                    return Result.failure(IllegalArgumentException("Fecha límite inválida en préstamo de '${loan.personName}'."))
+                }
+            }
+
+            // Validate transactions (duplicate IDs + valid loan references)
+            val seenTransactionIds = HashSet<Long>(payload.transactions.size)
+            for (tx in payload.transactions) {
+                if (!seenTransactionIds.add(tx.id)) {
+                    return Result.failure(
+                        IllegalArgumentException(
+                            "El respaldo contiene movimientos con ID duplicado (${tx.id}). No se modificaron tus datos."
+                        )
+                    )
+                }
+                val txType = TransactionType.fromStringOrNull(tx.type)
+                    ?: return Result.failure(IllegalArgumentException("Tipo de movimiento inválido: ${tx.type}"))
                 val currency = CurrencyCode.fromStringOrNull(tx.currency)
                     ?: return Result.failure(IllegalArgumentException("Moneda inválida: ${tx.currency}"))
                 val origAmount = MoneyFormatter.parseStrictDecimal(tx.originalAmount)
@@ -249,33 +287,32 @@ class BackupRepository(
                 if (tx.description.isBlank()) {
                     return Result.failure(IllegalArgumentException("Hay un movimiento sin descripción."))
                 }
-            }
-
-            // Validate loans
-            for (loan in payload.loans) {
-                if (LoanDirection.fromStringOrNull(loan.direction) == null) {
-                    return Result.failure(IllegalArgumentException("Tipo de préstamo inválido: ${loan.direction}"))
+                if (tx.loanId != null && tx.loanId !in seenLoanIds) {
+                    return Result.failure(
+                        IllegalArgumentException(
+                            "El movimiento '${tx.description}' hace referencia a un préstamo inexistente (ID ${tx.loanId}). No se modificaron tus datos."
+                        )
+                    )
                 }
-                if (CurrencyCode.fromStringOrNull(loan.currency) == null) {
-                    return Result.failure(IllegalArgumentException("Moneda de préstamo inválida: ${loan.currency}"))
-                }
-                val principal = MoneyFormatter.parseStrictDecimal(loan.principalAmount)
-                if (principal == null || principal <= BigDecimal.ZERO) {
-                    return Result.failure(IllegalArgumentException("Monto inválido en préstamo de '${loan.personName}'."))
-                }
-                if (loan.personName.isBlank() || loan.description.isBlank()) {
-                    return Result.failure(IllegalArgumentException("Hay un préstamo con datos incompletos."))
-                }
-                if (!DateUtils.isValidDateKey(loan.dateKey)) {
-                    return Result.failure(IllegalArgumentException("Fecha inválida en préstamo de '${loan.personName}'."))
-                }
-                if (loan.dueDateKey != null && !DateUtils.isValidDateKey(loan.dueDateKey)) {
-                    return Result.failure(IllegalArgumentException("Fecha límite inválida en préstamo de '${loan.personName}'."))
+                if (txType.isLoanMovement() && tx.loanId == null) {
+                    return Result.failure(
+                        IllegalArgumentException(
+                            "El movimiento de préstamo '${tx.description}' no tiene un préstamo asociado válido. No se modificaron tus datos."
+                        )
+                    )
                 }
             }
 
-            // Validate fixed expenses
+            // Validate fixed expenses (duplicate IDs)
+            val seenFixedExpenseIds = HashSet<Long>(payload.fixedExpenses.size)
             for (fixed in payload.fixedExpenses) {
+                if (!seenFixedExpenseIds.add(fixed.id)) {
+                    return Result.failure(
+                        IllegalArgumentException(
+                            "El respaldo contiene gastos fijos con ID duplicado (${fixed.id}). No se modificaron tus datos."
+                        )
+                    )
+                }
                 if (fixed.name.isBlank()) {
                     return Result.failure(IllegalArgumentException("Hay un gasto fijo sin nombre."))
                 }
@@ -306,6 +343,9 @@ class BackupRepository(
 
     suspend fun replaceAllData(validated: ValidatedBackup) {
         val payload = validated.payload
+        val hasImportedContent = payload.transactions.isNotEmpty() ||
+            payload.loans.isNotEmpty() ||
+            payload.fixedExpenses.isNotEmpty()
         runInTransaction {
             transactionDao.deleteAll()
             loanDao.deleteAll()
@@ -316,7 +356,7 @@ class BackupRepository(
                 AppSettingsEntity(
                     id = AppSettingsEntity.SINGLETON_ID,
                     initialBalanceUsd = payload.settings.initialBalanceUsd,
-                    isInitialBalanceConfigured = payload.settings.isInitialBalanceConfigured,
+                    isInitialBalanceConfigured = payload.settings.isInitialBalanceConfigured || hasImportedContent,
                     autoRate = payload.settings.autoRate,
                     autoRateUpdatedAtMillis = payload.settings.autoRateUpdatedAtMillis,
                     manualRate = payload.settings.manualRate,

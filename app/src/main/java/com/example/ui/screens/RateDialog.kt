@@ -17,7 +17,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -36,10 +36,10 @@ fun RateDialog(
     onSwitchToAuto: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var rateInput by remember {
+    var rateInput by rememberSaveable {
         mutableStateOf(settings.activeRate?.let { MoneyFormatter.toEditableString(it) } ?: "")
     }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var errorText by rememberSaveable { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,

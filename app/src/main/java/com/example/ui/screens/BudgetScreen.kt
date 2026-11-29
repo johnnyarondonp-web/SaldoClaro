@@ -28,7 +28,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,12 +65,12 @@ fun BudgetScreen(
     onSaveBudget: (BigDecimal?) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var budgetInput by remember(uiState.settings.monthlyBudgetUsd) {
+    var budgetInput by rememberSaveable(uiState.settings.monthlyBudgetUsd?.toPlainString()) {
         mutableStateOf(
             uiState.settings.monthlyBudgetUsd?.let { MoneyFormatter.toEditableString(it) } ?: ""
         )
     }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var errorText by rememberSaveable { mutableStateOf<String?>(null) }
 
     val budget = uiState.currentMonthBudget
 
