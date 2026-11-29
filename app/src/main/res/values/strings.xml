@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">SaldoClaro</string>
+    <string name="nav_home">Inicio</string>
+    <string name="nav_history">Historial</string>
+    <string name="nav_summary">Resumen</string>
+    <string name="nav_loans">Préstamos</string>
+    <string name="nav_more">Más</string>
+    <string name="action_add_income">Agregar ingreso</string>
+    <string name="action_add_expense">Agregar gasto</string>
+    <string name="action_save">Guardar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_delete">Eliminar</string>
+    <string name="action_edit">Editar</string>
+    <string name="action_confirm">Confirmar</string>
+    <string name="action_refresh_rate">Actualizar tasa</string>
+    <string name="rate_auto">Automática</string>
+    <string name="rate_manual">Manual</string>
+    <string name="paid_in_usd">Pagado en dólares</string>
+</resources>

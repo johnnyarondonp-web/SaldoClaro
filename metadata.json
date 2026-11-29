@@ -1,0 +1,6 @@
+{
+  "name": "SaldoClaro",
+  "description": "Finanzas personales en dólares y bolívares para Venezuela con tasa Binance P2P, control de ingresos, gastos, préstamos, gastos fijos, presupuesto mensual y respaldos JSON.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
