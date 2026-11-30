@@ -1,0 +1,118 @@
+{
+  "entities": {
+    "CloudBackupManifest": {
+      "title": "CloudBackupManifest",
+      "description": "Active pointer document for a user's latest server-confirmed manual cloud backup.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "backupId": {
+          "type": "string",
+          "description": "Unique revision identifier pointing to backupRevisions/{backupId}/chunks."
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Backup JSON schema version (1)."
+        },
+        "chunkCount": {
+          "type": "integer",
+          "description": "Total number of UTF-8 JSON chunks belonging to this backup revision."
+        },
+        "totalBytes": {
+          "type": "integer",
+          "description": "Exact UTF-8 byte length of the full reassembled JSON payload."
+        },
+        "sha256": {
+          "type": "string",
+          "description": "64-character lowercase SHA-256 hex digest of the full UTF-8 JSON payload."
+        },
+        "transactionCount": {
+          "type": "integer",
+          "description": "Number of transactions included in the backup."
+        },
+        "loanCount": {
+          "type": "integer",
+          "description": "Number of loans included in the backup."
+        },
+        "fixedExpenseCount": {
+          "type": "integer",
+          "description": "Number of fixed expenses included in the backup."
+        },
+        "confirmedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp confirming publication of this backup."
+        }
+      },
+      "required": [
+        "userId",
+        "backupId",
+        "schemaVersion",
+        "chunkCount",
+        "totalBytes",
+        "sha256",
+        "transactionCount",
+        "loanCount",
+        "fixedExpenseCount",
+        "confirmedAt"
+      ]
+    },
+    "CloudBackupChunk": {
+      "title": "CloudBackupChunk",
+      "description": "Immutable UTF-8 slice of a user's manual JSON backup stored safely under the 1 MiB document limit.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "backupId": {
+          "type": "string",
+          "description": "Revision identifier matching parent backupRevisions/{backupId}."
+        },
+        "index": {
+          "type": "integer",
+          "description": "Zero-based chunk index matching document ID."
+        },
+        "totalChunks": {
+          "type": "integer",
+          "description": "Total number of chunks in this revision."
+        },
+        "payload": {
+          "type": "string",
+          "description": "UTF-8 JSON substring for this chunk."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when chunk was uploaded."
+        }
+      },
+      "required": [
+        "userId",
+        "backupId",
+        "index",
+        "totalChunks",
+        "payload",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/backups/{backupSlot}": {
+      "schema": {
+        "$ref": "#/entities/CloudBackupManifest"
+      },
+      "description": "Per-user active cloud backup manifest (restricted to document ID 'current')."
+    },
+    "/users/{userId}/backupRevisions/{backupId}/chunks/{chunkIndex}": {
+      "schema": {
+        "$ref": "#/entities/CloudBackupChunk"
+      },
+      "description": "Per-user immutable versioned JSON chunks for atomic manual cloud backups."
+    }
+  }
+}

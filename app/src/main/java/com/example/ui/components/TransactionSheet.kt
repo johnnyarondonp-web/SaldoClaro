@@ -211,6 +211,8 @@ fun ExpenseFormDialog(
                         .testTag("expense_description_input")
                 )
 
+                ExpenseIconPreviewRow(description = description)
+
                 Text(
                     text = "Moneda del gasto",
                     style = MaterialTheme.typography.labelMedium,

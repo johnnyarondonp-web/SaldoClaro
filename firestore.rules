@@ -1,0 +1,106 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidBackupId(id) {
+      return id is string && id.size() >= 8 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidChunkIndexId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 3 && id.matches('^[0-9]+$');
+    }
+
+    function isValidSha256(hash) {
+      return hash is string && hash.size() == 64 && hash.matches('^[0-9a-f]{64}$');
+    }
+
+    function isValidManifest(userId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly([
+        'userId',
+        'backupId',
+        'schemaVersion',
+        'chunkCount',
+        'totalBytes',
+        'sha256',
+        'transactionCount',
+        'loanCount',
+        'fixedExpenseCount',
+        'confirmedAt'
+      ])
+      && d.userId == userId
+      && isValidBackupId(d.backupId)
+      && d.schemaVersion is int && d.schemaVersion == 1
+      && d.chunkCount is int && d.chunkCount >= 1 && d.chunkCount <= 200
+      && d.totalBytes is int && d.totalBytes >= 2 && d.totalBytes <= 50000000
+      && isValidSha256(d.sha256)
+      && d.transactionCount is int && d.transactionCount >= 0 && d.transactionCount <= 1000000
+      && d.loanCount is int && d.loanCount >= 0 && d.loanCount <= 1000000
+      && d.fixedExpenseCount is int && d.fixedExpenseCount >= 0 && d.fixedExpenseCount <= 1000000
+      && d.confirmedAt is timestamp && d.confirmedAt <= request.time;
+    }
+
+    function isValidChunk(userId, backupId, chunkIndex) {
+      let d = request.resource.data;
+      return d.keys().hasOnly([
+        'userId',
+        'backupId',
+        'index',
+        'totalChunks',
+        'payload',
+        'createdAt'
+      ])
+      && d.userId == userId
+      && d.backupId == backupId
+      && d.index is int && d.index >= 0 && d.index < 200
+      && string(d.index) == chunkIndex
+      && d.totalChunks is int && d.totalChunks >= 1 && d.totalChunks <= 200
+      && d.index < d.totalChunks
+      && d.payload is string && d.payload.size() >= 1 && d.payload.size() <= 450000
+      && d.createdAt is timestamp && d.createdAt <= request.time;
+    }
+
+    // Active cloud backup manifest pointer (strictly document ID 'current')
+    match /users/{userId}/backups/{backupSlot} {
+      allow get: if isOwner(userId) && backupSlot == 'current';
+      allow list: if false;
+      allow create, update: if isOwner(userId)
+        && backupSlot == 'current'
+        && isValidManifest(userId);
+      allow delete: if isOwner(userId) && backupSlot == 'current';
+    }
+
+    // Immutable versioned backup chunks per user
+    match /users/{userId}/backupRevisions/{backupId}/chunks/{chunkIndex} {
+      allow get: if isOwner(userId)
+        && isValidBackupId(backupId)
+        && isValidChunkIndexId(chunkIndex);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidBackupId(backupId)
+        && isValidChunkIndexId(chunkIndex)
+        && isValidChunk(userId, backupId, chunkIndex);
+      allow update: if false;
+      allow delete: if isOwner(userId)
+        && isValidBackupId(backupId)
+        && isValidChunkIndexId(chunkIndex);
+    }
+
+    // Deny everything else by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -24,7 +24,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +37,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +53,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.data.repository.ValidatedBackup
+import com.example.ui.CloudBackupUiState
 import com.example.ui.components.BackupImportConfirmDialog
 import com.example.ui.components.BankingCard
 import com.example.ui.theme.AppBackground
@@ -58,6 +63,8 @@ import com.example.ui.theme.InkMuted
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.OutlineSubtle
+import com.example.ui.theme.SurfaceWhite
+import com.example.util.DateUtils
 import com.example.util.MoneyFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -68,6 +75,12 @@ import java.math.BigDecimal
 fun InitialBalanceScreen(
     snackbarHostState: SnackbarHostState,
     pendingImportBackup: ValidatedBackup?,
+    signedInUserEmail: String? = null,
+    cloudBackupState: CloudBackupUiState = CloudBackupUiState(),
+    onRestoreFromCloudClick: () -> Unit = {},
+    onConfirmCloudRestore: () -> Unit = {},
+    onDismissCloudDialogs: () -> Unit = {},
+    onSignOut: () -> Unit = {},
     onSaveInitialBalance: (BigDecimal) -> Unit,
     onPrepareImportJson: (String) -> Unit,
     onConfirmImport: () -> Unit,
@@ -142,7 +155,7 @@ fun InitialBalanceScreen(
                     )
 
                     Text(
-                        text = "Indica tu saldo inicial en dólares (USD / USDT) para comenzar. Este monto no contará como ingreso del mes y podrás editarlo luego en Ajustes.",
+                        text = "Indica tu saldo inicial en dólares (USD / USDT) para comenzar. La app funciona sin internet y sin cuenta; podrás editar este saldo luego en Ajustes.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = InkSecondary,
                         textAlign = TextAlign.Center
@@ -194,16 +207,45 @@ fun InitialBalanceScreen(
                     )
 
                     Text(
-                        text = "¿Ya tienes un respaldo JSON de SaldoClaro?",
+                        text = "¿Ya tienes un respaldo de SaldoClaro?",
                         style = MaterialTheme.typography.bodySmall,
                         color = InkMuted,
                         textAlign = TextAlign.Center
                     )
 
                     OutlinedButton(
+                        onClick = onRestoreFromCloudClick,
+                        enabled = !cloudBackupState.isBusy,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("initial_cloud_restore_button")
+                    ) {
+                        if (cloudBackupState.isBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = BankingBlue
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(cloudBackupState.busyLabel ?: "Consultando nube...")
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.CloudDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Restaurar desde la nube", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+
+                    OutlinedButton(
                         onClick = {
                             importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                         },
+                        enabled = !cloudBackupState.isBusy,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -211,12 +253,28 @@ fun InitialBalanceScreen(
                             .testTag("initial_import_backup_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.CloudDownload,
+                            imageVector = Icons.Filled.UploadFile,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Importar respaldo", style = MaterialTheme.typography.labelLarge)
+                        Text("Importar respaldo JSON", style = MaterialTheme.typography.labelLarge)
+                    }
+
+                    if (!signedInUserEmail.isNullOrBlank()) {
+                        Text(
+                            text = "Cuenta de respaldo: $signedInUserEmail",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkMuted,
+                            textAlign = TextAlign.Center
+                        )
+                        TextButton(
+                            onClick = onSignOut,
+                            enabled = !cloudBackupState.isBusy,
+                            modifier = Modifier.testTag("initial_sign_out_button")
+                        ) {
+                            Text("Cerrar sesión de Google")
+                        }
                     }
                 }
             }
@@ -229,6 +287,44 @@ fun InitialBalanceScreen(
             isFreshInstall = true,
             onConfirm = onConfirmImport,
             onDismiss = onCancelImport
+        )
+    }
+
+    cloudBackupState.pendingRestoreConfirm?.let { pendingRestore ->
+        val meta = pendingRestore.metadata
+        val dateText = meta.confirmedAtMillis?.let { DateUtils.formatDateTime(it) }
+            ?: "Fecha no disponible"
+        AlertDialog(
+            onDismissRequest = onDismissCloudDialogs,
+            containerColor = SurfaceWhite,
+            title = { Text("Restaurar desde la nube") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Se restaurará en este dispositivo el respaldo validado de tu cuenta de Firebase:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = InkPrimary
+                    )
+                    Text(
+                        text = "Fecha confirmada: $dateText\nContenido: ${formatBackupCounts(meta)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkSecondary
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = onConfirmCloudRestore,
+                    modifier = Modifier.testTag("initial_confirm_cloud_restore_button")
+                ) {
+                    Text("Restaurar ahora")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissCloudDialogs) {
+                    Text("Cancelar")
+                }
+            }
         )
     }
 }

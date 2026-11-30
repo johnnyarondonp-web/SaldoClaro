@@ -92,6 +92,12 @@ data class ValidatedBackup(
     val fixedExpenseCount: Int
 )
 
+interface BackupService {
+    suspend fun exportToJson(): String
+    fun parseAndValidate(json: String): Result<ValidatedBackup>
+    suspend fun replaceAllData(validated: ValidatedBackup)
+}
+
 class BackupRepository(
     private val settingsDao: com.example.data.local.AppSettingsDao,
     private val transactionDao: com.example.data.local.TransactionDao,
@@ -100,7 +106,7 @@ class BackupRepository(
     private val runInTransaction: suspend (suspend () -> Unit) -> Unit,
     private val moshi: Moshi,
     private val clock: () -> Long = { System.currentTimeMillis() }
-) {
+) : BackupService {
     constructor(
         database: AppDatabase,
         moshi: Moshi,
@@ -117,7 +123,7 @@ class BackupRepository(
 
     private val adapter = moshi.adapter(BackupPayload::class.java).indent("  ")
 
-    suspend fun exportToJson(): String {
+    override suspend fun exportToJson(): String {
         val settings = settingsDao.getSettings() ?: AppSettingsEntity()
         val transactions = transactionDao.getAll()
         val loans = loanDao.getAll()
@@ -183,7 +189,7 @@ class BackupRepository(
         return adapter.toJson(payload)
     }
 
-    fun parseAndValidate(json: String): Result<ValidatedBackup> {
+    override fun parseAndValidate(json: String): Result<ValidatedBackup> {
         return try {
             if (json.isBlank()) {
                 return Result.failure(IllegalArgumentException("El archivo de respaldo está vacío."))
@@ -341,7 +347,7 @@ class BackupRepository(
         }
     }
 
-    suspend fun replaceAllData(validated: ValidatedBackup) {
+    override suspend fun replaceAllData(validated: ValidatedBackup) {
         val payload = validated.payload
         val hasImportedContent = payload.transactions.isNotEmpty() ||
             payload.loans.isNotEmpty() ||

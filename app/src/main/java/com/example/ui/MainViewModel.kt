@@ -3,11 +3,15 @@ package com.example.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.firebase.CloudBackupManager
+import com.example.data.firebase.CloudBackupMetadata
+import com.example.data.firebase.CloudBackupOfflineException
+import com.example.data.firebase.ValidatedCloudRestore
 import com.example.data.local.CurrencyCode
 import com.example.data.local.LoanDirection
 import com.example.data.remote.RateFetchResult
 import com.example.data.repository.AppSettings
-import com.example.data.repository.BackupRepository
+import com.example.data.repository.BackupService
 import com.example.data.repository.BudgetProgress
 import com.example.data.repository.ExchangeRateRepository
 import com.example.data.repository.FinanceRepository
@@ -33,6 +37,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
 
@@ -59,10 +64,22 @@ data class MainUiState(
     val fixedExpenses: List<FixedExpenseItem> = emptyList()
 )
 
+data class CloudBackupUiState(
+    val isBusy: Boolean = false,
+    val busyLabel: String? = null,
+    val hasCheckedCloud: Boolean = false,
+    val cloudMetadata: CloudBackupMetadata? = null,
+    val statusNotice: String? = null,
+    val pendingOverwriteConfirm: CloudBackupMetadata? = null,
+    val pendingRestoreConfirm: ValidatedCloudRestore? = null,
+    val pendingDeleteConfirm: CloudBackupMetadata? = null
+)
+
 class MainViewModel(
     private val financeRepository: FinanceRepository,
     private val exchangeRateRepository: ExchangeRateRepository,
-    private val backupRepository: BackupRepository
+    private val backupRepository: BackupService,
+    private val cloudBackupManager: CloudBackupManager? = null
 ) : ViewModel() {
 
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -70,6 +87,9 @@ class MainViewModel(
 
     private val _pendingImportBackup = MutableStateFlow<ValidatedBackup?>(null)
     val pendingImportBackup: StateFlow<ValidatedBackup?> = _pendingImportBackup.asStateFlow()
+
+    private val _cloudBackupState = MutableStateFlow(CloudBackupUiState())
+    val cloudBackupState: StateFlow<CloudBackupUiState> = _cloudBackupState.asStateFlow()
 
     val uiState: StateFlow<MainUiState> = combine(
         financeRepository.observeSettings(),
@@ -451,6 +471,262 @@ class MainViewModel(
         }
     }
 
+    // --- Manual Firebase Cloud Backup (strictly user-triggered, never auto-syncs) ---
+
+    fun clearCloudBackupStateOnSignOut() {
+        _cloudBackupState.value = CloudBackupUiState()
+    }
+
+    fun refreshCloudBackupInfo(userId: String, showErrorSnackbar: Boolean = false) {
+        val manager = cloudBackupManager ?: return
+        if (_cloudBackupState.value.isBusy) return
+        viewModelScope.launch {
+            _cloudBackupState.update {
+                it.copy(isBusy = true, busyLabel = "Consultando respaldo en la nube...", statusNotice = null)
+            }
+            manager.fetchCloudBackupInfo(userId)
+                .onSuccess { metadata ->
+                    _cloudBackupState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = null,
+                            hasCheckedCloud = true,
+                            cloudMetadata = metadata,
+                            statusNotice = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    val msg = err.message ?: "No se pudo consultar el respaldo en la nube."
+                    _cloudBackupState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = null,
+                            statusNotice = if (err is CloudBackupOfflineException) {
+                                "Sin conexión para consultar la nube."
+                            } else {
+                                msg
+                            }
+                        )
+                    }
+                    if (showErrorSnackbar) {
+                        _snackbarMessages.tryEmit(msg)
+                    }
+                }
+        }
+    }
+
+    fun requestUploadCloudBackup(userId: String) {
+        val manager = cloudBackupManager ?: return
+        if (_cloudBackupState.value.isBusy) return
+        viewModelScope.launch {
+            _cloudBackupState.update {
+                it.copy(isBusy = true, busyLabel = "Verificando respaldo existente...", statusNotice = null)
+            }
+            manager.fetchCloudBackupInfo(userId)
+                .onSuccess { existing ->
+                    if (existing != null) {
+                        _cloudBackupState.update {
+                            it.copy(
+                                isBusy = false,
+                                busyLabel = null,
+                                hasCheckedCloud = true,
+                                cloudMetadata = existing,
+                                pendingOverwriteConfirm = existing
+                            )
+                        }
+                    } else {
+                        performUploadCloudBackup(userId)
+                    }
+                }
+                .onFailure { err ->
+                    val msg = err.message ?: "No se pudo conectar con Firebase."
+                    _cloudBackupState.update {
+                        it.copy(isBusy = false, busyLabel = null, statusNotice = msg)
+                    }
+                    _snackbarMessages.tryEmit(msg)
+                }
+        }
+    }
+
+    fun confirmUploadCloudBackup(userId: String) {
+        if (_cloudBackupState.value.isBusy) return
+        _cloudBackupState.update { it.copy(pendingOverwriteConfirm = null) }
+        viewModelScope.launch {
+            performUploadCloudBackup(userId)
+        }
+    }
+
+    private suspend fun performUploadCloudBackup(userId: String) {
+        val manager = cloudBackupManager ?: return
+        _cloudBackupState.update {
+            it.copy(isBusy = true, busyLabel = "Guardando respaldo en la nube...", statusNotice = null)
+        }
+        manager.uploadManualBackup(userId)
+            .onSuccess { confirmed ->
+                _cloudBackupState.update {
+                    it.copy(
+                        isBusy = false,
+                        busyLabel = null,
+                        hasCheckedCloud = true,
+                        cloudMetadata = confirmed,
+                        statusNotice = null
+                    )
+                }
+                val dateLabel = confirmed.confirmedAtMillis?.let { DateUtils.formatDateTime(it) } ?: "confirmado"
+                _snackbarMessages.tryEmit("Respaldo guardado en la nube ($dateLabel).")
+            }
+            .onFailure { err ->
+                val msg = err.message ?: "No se pudo guardar el respaldo en la nube."
+                _cloudBackupState.update {
+                    it.copy(isBusy = false, busyLabel = null, statusNotice = msg)
+                }
+                _snackbarMessages.tryEmit(msg)
+            }
+    }
+
+    fun requestRestoreFromCloud(userId: String) {
+        val manager = cloudBackupManager ?: return
+        if (_cloudBackupState.value.isBusy) return
+        viewModelScope.launch {
+            _cloudBackupState.update {
+                it.copy(isBusy = true, busyLabel = "Descargando y validando respaldo...", statusNotice = null)
+            }
+            manager.downloadAndValidateCloudBackup(userId)
+                .onSuccess { validatedRestore ->
+                    _cloudBackupState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = null,
+                            hasCheckedCloud = true,
+                            cloudMetadata = validatedRestore.metadata,
+                            pendingRestoreConfirm = validatedRestore
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    val msg = err.message ?: "No se pudo descargar el respaldo desde la nube."
+                    _cloudBackupState.update {
+                        it.copy(isBusy = false, busyLabel = null, statusNotice = msg)
+                    }
+                    _snackbarMessages.tryEmit(msg)
+                }
+        }
+    }
+
+    fun confirmRestoreFromCloud() {
+        val manager = cloudBackupManager ?: return
+        val pending = _cloudBackupState.value.pendingRestoreConfirm ?: return
+        if (_cloudBackupState.value.isBusy) return
+        viewModelScope.launch {
+            _cloudBackupState.update {
+                it.copy(
+                    isBusy = true,
+                    busyLabel = "Restaurando datos en el dispositivo...",
+                    pendingRestoreConfirm = null
+                )
+            }
+            manager.applyCloudRestore(pending.validatedBackup)
+                .onSuccess {
+                    _cloudBackupState.update { it.copy(isBusy = false, busyLabel = null) }
+                    _snackbarMessages.tryEmit("Respaldo restaurado desde la nube correctamente.")
+                }
+                .onFailure { err ->
+                    val msg = err.message ?: "Error al aplicar el respaldo en este dispositivo."
+                    _cloudBackupState.update {
+                        it.copy(isBusy = false, busyLabel = null, statusNotice = msg)
+                    }
+                    _snackbarMessages.tryEmit(msg)
+                }
+        }
+    }
+
+    fun requestDeleteCloudBackup(userId: String) {
+        val manager = cloudBackupManager ?: return
+        if (_cloudBackupState.value.isBusy) return
+        viewModelScope.launch {
+            _cloudBackupState.update {
+                it.copy(isBusy = true, busyLabel = "Consultando respaldo en la nube...", statusNotice = null)
+            }
+            manager.fetchCloudBackupInfo(userId)
+                .onSuccess { existing ->
+                    if (existing == null) {
+                        _cloudBackupState.update {
+                            it.copy(
+                                isBusy = false,
+                                busyLabel = null,
+                                hasCheckedCloud = true,
+                                cloudMetadata = null
+                            )
+                        }
+                        _snackbarMessages.tryEmit("No hay ningún respaldo guardado en la nube para eliminar.")
+                    } else {
+                        _cloudBackupState.update {
+                            it.copy(
+                                isBusy = false,
+                                busyLabel = null,
+                                hasCheckedCloud = true,
+                                cloudMetadata = existing,
+                                pendingDeleteConfirm = existing
+                            )
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    val msg = err.message ?: "No se pudo consultar el respaldo en la nube."
+                    _cloudBackupState.update {
+                        it.copy(isBusy = false, busyLabel = null, statusNotice = msg)
+                    }
+                    _snackbarMessages.tryEmit(msg)
+                }
+        }
+    }
+
+    fun confirmDeleteCloudBackup(userId: String) {
+        val manager = cloudBackupManager ?: return
+        if (_cloudBackupState.value.isBusy) return
+        viewModelScope.launch {
+            _cloudBackupState.update {
+                it.copy(
+                    isBusy = true,
+                    busyLabel = "Eliminando respaldo de la nube...",
+                    pendingDeleteConfirm = null,
+                    statusNotice = null
+                )
+            }
+            manager.deleteCloudBackup(userId)
+                .onSuccess {
+                    _cloudBackupState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = null,
+                            hasCheckedCloud = true,
+                            cloudMetadata = null,
+                            statusNotice = null
+                        )
+                    }
+                    _snackbarMessages.tryEmit("Respaldo eliminado de la nube. Tus datos locales no cambiaron.")
+                }
+                .onFailure { err ->
+                    val msg = err.message ?: "No se pudo eliminar el respaldo de la nube."
+                    _cloudBackupState.update {
+                        it.copy(isBusy = false, busyLabel = null, statusNotice = msg)
+                    }
+                    _snackbarMessages.tryEmit(msg)
+                }
+        }
+    }
+
+    fun dismissCloudBackupDialogs() {
+        _cloudBackupState.update {
+            it.copy(
+                pendingOverwriteConfirm = null,
+                pendingRestoreConfirm = null,
+                pendingDeleteConfirm = null
+            )
+        }
+    }
+
     fun postMessage(message: String) {
         _snackbarMessages.tryEmit(message)
     }
@@ -491,11 +767,17 @@ class MainViewModel(
     class Factory(
         private val financeRepository: FinanceRepository,
         private val exchangeRateRepository: ExchangeRateRepository,
-        private val backupRepository: BackupRepository
+        private val backupRepository: BackupService,
+        private val cloudBackupManager: CloudBackupManager? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return MainViewModel(financeRepository, exchangeRateRepository, backupRepository) as T
+            return MainViewModel(
+                financeRepository = financeRepository,
+                exchangeRateRepository = exchangeRateRepository,
+                backupRepository = backupRepository,
+                cloudBackupManager = cloudBackupManager
+            ) as T
         }
     }
 }

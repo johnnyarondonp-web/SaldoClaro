@@ -34,12 +34,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -51,7 +54,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.local.TransactionType
+import com.example.di.AppContainer
 import com.example.ui.MainViewModel
+import com.example.ui.auth.authStateFlow
+import com.example.ui.auth.onGoogleSignInClicked
+import com.example.ui.auth.signOutFromGoogle
 import com.example.ui.components.EditLoanPaymentDialog
 import com.example.ui.components.ExpenseFormDialog
 import com.example.ui.components.IncomeFormDialog
@@ -71,6 +78,8 @@ import com.example.ui.theme.BankingBlueSoft
 import com.example.ui.theme.InkMuted
 import com.example.ui.theme.SaldoClaroTheme
 import com.example.ui.theme.SurfaceWhite
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.delay
 
 object AppRoutes {
@@ -116,23 +125,72 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             SaldoClaroTheme {
-                val viewModel: MainViewModel = viewModel(
-                    factory = MainViewModel.Factory(
-                        financeRepository = appContainer.financeRepository,
-                        exchangeRateRepository = appContainer.exchangeRateRepository,
-                        backupRepository = appContainer.backupRepository
-                    )
-                )
-                SaldoClaroApp(viewModel = viewModel)
+                OfflineFirstRoot(appContainer = appContainer)
             }
         }
     }
 }
 
 @Composable
-fun SaldoClaroApp(viewModel: MainViewModel) {
+private fun OfflineFirstRoot(appContainer: AppContainer) {
+    val viewModel: MainViewModel = viewModel(
+        factory = MainViewModel.Factory(
+            financeRepository = appContainer.financeRepository,
+            exchangeRateRepository = appContainer.exchangeRateRepository,
+            backupRepository = appContainer.backupRepository,
+            cloudBackupManager = appContainer.cloudBackupManager
+        )
+    )
+
+    val auth = remember { Firebase.auth }
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    SaldoClaroApp(
+        viewModel = viewModel,
+        signedInUserId = currentUser?.uid,
+        signedInUserEmail = currentUser?.email,
+        onSignInWithGoogle = { onSignedIn ->
+            onGoogleSignInClicked(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {
+                    val uid = Firebase.auth.currentUser?.uid
+                    if (uid != null) {
+                        onSignedIn(uid)
+                    }
+                },
+                onAuthError = { msg -> viewModel.postMessage(msg) },
+                onAuthCancelled = { /* user dismissed account picker */ },
+                scope = scope
+            )
+        },
+        onSignOut = {
+            signOutFromGoogle(
+                credentialManager = credentialManager,
+                scope = scope,
+                onSignOutComplete = {
+                    viewModel.clearCloudBackupStateOnSignOut()
+                    viewModel.postMessage("Sesión de Google cerrada.")
+                }
+            )
+        }
+    )
+}
+
+@Composable
+fun SaldoClaroApp(
+    viewModel: MainViewModel,
+    signedInUserId: String? = null,
+    signedInUserEmail: String? = null,
+    onSignInWithGoogle: (onSignedIn: (String) -> Unit) -> Unit = {},
+    onSignOut: () -> Unit = {}
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val pendingImportBackup by viewModel.pendingImportBackup.collectAsStateWithLifecycle()
+    val cloudBackupState by viewModel.cloudBackupState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -168,6 +226,21 @@ fun SaldoClaroApp(viewModel: MainViewModel) {
         InitialBalanceScreen(
             snackbarHostState = snackbarHostState,
             pendingImportBackup = pendingImportBackup,
+            signedInUserEmail = signedInUserEmail,
+            cloudBackupState = cloudBackupState,
+            onRestoreFromCloudClick = {
+                val uid = signedInUserId
+                if (uid != null) {
+                    viewModel.requestRestoreFromCloud(uid)
+                } else {
+                    onSignInWithGoogle { newUid ->
+                        viewModel.requestRestoreFromCloud(newUid)
+                    }
+                }
+            },
+            onConfirmCloudRestore = { viewModel.confirmRestoreFromCloud() },
+            onDismissCloudDialogs = { viewModel.dismissCloudBackupDialogs() },
+            onSignOut = onSignOut,
             onSaveInitialBalance = { amount -> viewModel.saveInitialBalance(amount) },
             onPrepareImportJson = { json -> viewModel.prepareBackupImport(json) },
             onConfirmImport = { viewModel.confirmBackupImport() },
@@ -326,6 +399,38 @@ fun SaldoClaroApp(viewModel: MainViewModel) {
                 SettingsScreen(
                     uiState = uiState,
                     pendingImportBackup = pendingImportBackup,
+                    signedInUserId = signedInUserId,
+                    signedInUserEmail = signedInUserEmail,
+                    cloudBackupState = cloudBackupState,
+                    onSignInWithGoogle = {
+                        onSignInWithGoogle { newUid ->
+                            viewModel.postMessage("Sesión iniciada. No se modificó ningún dato.")
+                            viewModel.refreshCloudBackupInfo(newUid, showErrorSnackbar = false)
+                        }
+                    },
+                    onSignOut = onSignOut,
+                    onRefreshCloudBackupInfo = {
+                        signedInUserId?.let { uid ->
+                            viewModel.refreshCloudBackupInfo(uid, showErrorSnackbar = true)
+                        }
+                    },
+                    onRequestUploadCloudBackup = {
+                        signedInUserId?.let { uid -> viewModel.requestUploadCloudBackup(uid) }
+                    },
+                    onConfirmUploadCloudBackup = {
+                        signedInUserId?.let { uid -> viewModel.confirmUploadCloudBackup(uid) }
+                    },
+                    onRequestRestoreFromCloud = {
+                        signedInUserId?.let { uid -> viewModel.requestRestoreFromCloud(uid) }
+                    },
+                    onConfirmRestoreFromCloud = { viewModel.confirmRestoreFromCloud() },
+                    onRequestDeleteCloudBackup = {
+                        signedInUserId?.let { uid -> viewModel.requestDeleteCloudBackup(uid) }
+                    },
+                    onConfirmDeleteCloudBackup = {
+                        signedInUserId?.let { uid -> viewModel.confirmDeleteCloudBackup(uid) }
+                    },
+                    onDismissCloudDialogs = { viewModel.dismissCloudBackupDialogs() },
                     onBack = { navController.popBackStack() },
                     onSaveInitialBalance = { amount -> viewModel.saveInitialBalance(amount) },
                     onRefreshRate = { viewModel.refreshExchangeRate(showSuccessFeedback = true) },
