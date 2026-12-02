@@ -53,6 +53,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.local.CurrencyCode
 import com.example.data.local.TransactionType
 import com.example.di.AppContainer
 import com.example.ui.MainViewModel
@@ -62,6 +63,7 @@ import com.example.ui.auth.signOutFromGoogle
 import com.example.ui.components.EditLoanPaymentDialog
 import com.example.ui.components.ExpenseFormDialog
 import com.example.ui.components.IncomeFormDialog
+import com.example.ui.components.P2pTransferDialog
 import com.example.ui.screens.BudgetScreen
 import com.example.ui.screens.FixedExpensesScreen
 import com.example.ui.screens.HistoryScreen
@@ -255,7 +257,11 @@ fun SaldoClaroApp(
     val currentRoute = navBackStackEntry?.destination?.route ?: AppRoutes.HOME
 
     var showIncomeDialog by rememberSaveable { mutableStateOf(false) }
+    var incomeDialogDefaultVes by rememberSaveable { mutableStateOf(false) }
     var showExpenseDialog by rememberSaveable { mutableStateOf(false) }
+    var expenseDialogDefaultBdv by rememberSaveable { mutableStateOf(false) }
+    var showP2pDialog by rememberSaveable { mutableStateOf(false) }
+    var p2pDefaultSellUsdt by rememberSaveable { mutableStateOf(true) }
     var showRateDialog by rememberSaveable { mutableStateOf(false) }
     var editingTransactionId by rememberSaveable { mutableStateOf<Long?>(null) }
 
@@ -318,8 +324,18 @@ fun SaldoClaroApp(
             composable(AppRoutes.HOME) {
                 HomeScreen(
                     uiState = uiState,
-                    onAddIncome = { showIncomeDialog = true },
-                    onAddExpense = { showExpenseDialog = true },
+                    onAddIncome = { defaultToBdv ->
+                        incomeDialogDefaultVes = defaultToBdv
+                        showIncomeDialog = true
+                    },
+                    onAddExpense = { defaultToBdv ->
+                        expenseDialogDefaultBdv = defaultToBdv
+                        showExpenseDialog = true
+                    },
+                    onOpenP2p = { defaultSellUsdt ->
+                        p2pDefaultSellUsdt = defaultSellUsdt
+                        showP2pDialog = true
+                    },
                     onRefreshRate = { viewModel.refreshExchangeRate(showSuccessFeedback = true) },
                     onOpenRateDialog = { showRateDialog = true },
                     onViewAllHistory = { navigateToTab(AppRoutes.HISTORY) },
@@ -447,8 +463,9 @@ fun SaldoClaroApp(
 
     if (showIncomeDialog) {
         IncomeFormDialog(
-            onSave = { amount, desc, dateKey ->
-                viewModel.addIncome(amount, desc, dateKey) { showIncomeDialog = false }
+            initialCurrency = if (incomeDialogDefaultVes) CurrencyCode.VES else CurrencyCode.USD,
+            onSave = { amount, desc, dateKey, currency ->
+                viewModel.addIncome(amount, desc, dateKey, currency) { showIncomeDialog = false }
             },
             onDismiss = { showIncomeDialog = false }
         )
@@ -457,10 +474,34 @@ fun SaldoClaroApp(
     if (showExpenseDialog) {
         ExpenseFormDialog(
             activeRate = uiState.settings.activeRate,
-            onSave = { desc, currency, amount, rate, dateKey ->
-                viewModel.addExpense(desc, currency, amount, rate, dateKey) { showExpenseDialog = false }
+            initialCurrency = if (expenseDialogDefaultBdv) CurrencyCode.VES else CurrencyCode.USD,
+            onSave = { desc, currency, amount, rate, dateKey, deductFromVesBalance ->
+                viewModel.addExpense(
+                    description = desc,
+                    currency = currency,
+                    originalAmount = amount,
+                    exchangeRate = rate,
+                    dateKey = dateKey,
+                    deductFromVesBalance = deductFromVesBalance
+                ) { showExpenseDialog = false }
             },
             onDismiss = { showExpenseDialog = false }
+        )
+    }
+
+    if (showP2pDialog) {
+        P2pTransferDialog(
+            activeRate = uiState.settings.activeRate,
+            initialSellUsdt = p2pDefaultSellUsdt,
+            onSave = { isSellingUsdt, amount, rate, dateKey ->
+                viewModel.addP2pTransfer(
+                    isSellingUsdt = isSellingUsdt,
+                    inputAmount = amount,
+                    exchangeRate = rate,
+                    dateKey = dateKey
+                ) { showP2pDialog = false }
+            },
+            onDismiss = { showP2pDialog = false }
         )
     }
 
@@ -478,8 +519,8 @@ fun SaldoClaroApp(
             TransactionType.INCOME -> {
                 IncomeFormDialog(
                     existing = tx,
-                    onSave = { amount, desc, dateKey ->
-                        viewModel.updateIncome(tx.id, amount, desc, dateKey) {
+                    onSave = { amount, desc, dateKey, currency ->
+                        viewModel.updateIncome(tx.id, amount, desc, dateKey, currency) {
                             editingTransactionId = null
                         }
                     },
@@ -490,8 +531,16 @@ fun SaldoClaroApp(
                 ExpenseFormDialog(
                     activeRate = uiState.settings.activeRate,
                     existing = tx,
-                    onSave = { desc, currency, amount, rate, dateKey ->
-                        viewModel.updateExpense(tx.id, desc, currency, amount, rate, dateKey) {
+                    onSave = { desc, currency, amount, rate, dateKey, deductFromVesBalance ->
+                        viewModel.updateExpense(
+                            id = tx.id,
+                            description = desc,
+                            currency = currency,
+                            originalAmount = amount,
+                            exchangeRate = rate,
+                            dateKey = dateKey,
+                            deductFromVesBalance = deductFromVesBalance
+                        ) {
                             editingTransactionId = null
                         }
                     },

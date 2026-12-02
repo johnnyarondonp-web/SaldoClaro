@@ -570,7 +570,6 @@ private fun NewLoanDialog(
                         errorText = null
                     },
                     label = { Text("Persona") },
-                    placeholder = { Text("Ej. Carlos Pérez") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -584,7 +583,6 @@ private fun NewLoanDialog(
                         errorText = null
                     },
                     label = { Text("Descripción") },
-                    placeholder = { Text("Ej. Préstamo para reparación") },
                     maxLines = 2,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -596,12 +594,6 @@ private fun NewLoanDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SaldoFilterChip(
-                        selected = currency == CurrencyCode.USD,
-                        onClick = { currencyName = CurrencyCode.USD.name },
-                        label = "Dólares (USD)",
-                        modifier = Modifier.weight(1f)
-                    )
-                    SaldoFilterChip(
                         selected = currency == CurrencyCode.VES,
                         onClick = {
                             currencyName = CurrencyCode.VES.name
@@ -609,7 +601,13 @@ private fun NewLoanDialog(
                                 rateInput = MoneyFormatter.toEditableString(activeRate)
                             }
                         },
-                        label = "Bolívares (Bs)",
+                        label = "Bolívares",
+                        modifier = Modifier.weight(1f)
+                    )
+                    SaldoFilterChip(
+                        selected = currency == CurrencyCode.USD,
+                        onClick = { currencyName = CurrencyCode.USD.name },
+                        label = "Dólares",
                         modifier = Modifier.weight(1f)
                     )
                 }

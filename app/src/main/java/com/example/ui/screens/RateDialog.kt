@@ -65,7 +65,6 @@ fun RateDialog(
                         errorText = null
                     },
                     label = { Text("Tasa manual (Bs por 1 USD)") },
-                    placeholder = { Text("Ej. 1.087,00") },
                     singleLine = true,
                     isError = errorText != null,
                     supportingText = errorText?.let { msg -> { Text(msg) } },

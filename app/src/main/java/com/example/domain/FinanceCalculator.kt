@@ -40,13 +40,40 @@ object FinanceCalculator {
         return balance
     }
 
+    fun calculateTotalBalanceBs(
+        transactions: List<FinanceTransaction>
+    ): BigDecimal {
+        var balanceBs = BigDecimal.ZERO
+        for (tx in transactions) {
+            if (tx.currency != CurrencyCode.VES) continue
+            when {
+                tx.type == TransactionType.INCOME -> {
+                    balanceBs = balanceBs.add(tx.originalAmount)
+                }
+                tx.type == TransactionType.EXPENSE && !tx.affectsBalance -> {
+                    balanceBs = balanceBs.subtract(tx.originalAmount)
+                }
+            }
+        }
+        return balanceBs
+    }
+
+    fun calculatePagoMovilCommission(baseAmountBs: BigDecimal): BigDecimal {
+        if (baseAmountBs <= BigDecimal.ZERO) return BigDecimal.ZERO
+        val percentageFee = baseAmountBs
+            .multiply(BigDecimal("0.003"))
+            .setScale(2, RoundingMode.HALF_UP)
+        val minimumFee = BigDecimal("14.00")
+        return if (percentageFee < minimumFee) minimumFee else percentageFee
+    }
+
     fun calculateMonthlySummary(
         monthKey: String,
         transactions: List<FinanceTransaction>
     ): MonthlySummary {
         val monthTxs = transactions.filter { DateUtils.monthKeyOf(it.dateKey) == monthKey }
-        val incomes = monthTxs.filter { it.type == TransactionType.INCOME }
-        val expenses = monthTxs.filter { it.type == TransactionType.EXPENSE }
+        val incomes = monthTxs.filter { it.type == TransactionType.INCOME && !it.isP2pTransfer }
+        val expenses = monthTxs.filter { it.type == TransactionType.EXPENSE && !it.isP2pTransfer }
 
         val totalIncomeUsd = incomes.fold(BigDecimal.ZERO) { acc, tx -> acc.add(tx.usdEquivalent) }
         val totalExpenseUsd = expenses.fold(BigDecimal.ZERO) { acc, tx -> acc.add(tx.usdEquivalent) }
@@ -82,9 +109,9 @@ object FinanceCalculator {
         val byMonth = transactions.groupBy { DateUtils.monthKeyOf(it.dateKey) }
         return months.map { mk ->
             val list = byMonth[mk].orEmpty()
-            val income = list.filter { it.type == TransactionType.INCOME }
+            val income = list.filter { it.type == TransactionType.INCOME && !it.isP2pTransfer }
                 .fold(BigDecimal.ZERO) { acc, tx -> acc.add(tx.usdEquivalent) }
-            val expense = list.filter { it.type == TransactionType.EXPENSE }
+            val expense = list.filter { it.type == TransactionType.EXPENSE && !it.isP2pTransfer }
                 .fold(BigDecimal.ZERO) { acc, tx -> acc.add(tx.usdEquivalent) }
             SixMonthPoint(
                 monthKey = mk,

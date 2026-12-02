@@ -1,0 +1,32 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#EFF6FF"
+        android:pathData="M24,24m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />
+    <!-- Red textbook base -->
+    <path
+        android:fillColor="#2563EB"
+        android:pathData="M14,27 L34,27 L34,37 L14,37 C12.5,37 11.5,35.8 11.5,34.5 L11.5,29.5 C11.5,28.2 12.5,27 14,27 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M14.5,29.5 L33,29.5 L33,34.5 L14.5,34.5 Z" />
+    <!-- Graduation cap mortarboard -->
+    <path
+        android:fillColor="#1E293B"
+        android:pathData="M24,10.5 L39,17.8 L24,25 L9,17.8 Z" />
+    <path
+        android:fillColor="#334155"
+        android:pathData="M15.5,21.5 L24,25.5 L32.5,21.5 L32.5,26.8 C30,28.8 27,29.6 24,29.6 C21,29.6 18,28.8 15.5,26.8 Z" />
+    <!-- Golden tassel -->
+    <path
+        android:strokeColor="#F59E0B"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M36,19.2 L36,27.5" />
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M36,28.5m-2,0a2,2 0,1 1,4 0a2,2 0,1 1,-4 0" />
+</vector>

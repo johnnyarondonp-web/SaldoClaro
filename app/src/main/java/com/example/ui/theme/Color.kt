@@ -9,6 +9,11 @@ val BankingSky = Color(0xFF0070BA)
 val BankingBlueSoft = Color(0xFFE6F0FA)
 val BankingBlueBorder = Color(0xFFBFDBFE)
 
+// BDV card crimson reds
+val BdvCrimsonDark = Color(0xFF7F0B19)
+val BdvCrimson = Color(0xFFC8102E)
+val BdvCrimsonBright = Color(0xFFE0243C)
+
 // Light surfaces
 val AppBackground = Color(0xFFF5F7FA)
 val SurfaceWhite = Color(0xFFFFFFFF)

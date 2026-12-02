@@ -1,0 +1,46 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Soft warm circle backdrop -->
+    <path
+        android:fillColor="#FFF4E0"
+        android:pathData="M24,24m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />
+    <!-- Top sesame bun -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M11,22 C11,13.5 16.8,10 24,10 C31.2,10 37,13.5 37,22 Z" />
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M14,20 C14.5,14.5 18.8,12 24,12 C27,12 29.8,13 31.8,15 C28,13.2 21,13.2 14,20 Z" />
+    <!-- Sesame seeds -->
+    <path android:fillColor="#FFFBEB" android:pathData="M18,14.5m-1.1,0a1.1,0.7 0,1 1,2.2 0a1.1,0.7 0,1 1,-2.2 0" />
+    <path android:fillColor="#FFFBEB" android:pathData="M24,13.2m-1.1,0a1.1,0.7 0,1 1,2.2 0a1.1,0.7 0,1 1,-2.2 0" />
+    <path android:fillColor="#FFFBEB" android:pathData="M30,14.8m-1.1,0a1.1,0.7 0,1 1,2.2 0a1.1,0.7 0,1 1,-2.2 0" />
+    <path android:fillColor="#FFFBEB" android:pathData="M21,17.2m-1,0a1,0.65 0,1 1,2 0a1,0.65 0,1 1,-2 0" />
+    <path android:fillColor="#FFFBEB" android:pathData="M27.5,17.2m-1,0a1,0.65 0,1 1,2 0a1,0.65 0,1 1,-2 0" />
+    <!-- Crisp green lettuce wave -->
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M9.5,23.5 C11.5,21.5 13.5,25 15.8,23.5 C18,21.5 20.5,25 23,23.5 C25.5,21.5 28,25 30.5,23.5 C33,21.5 35.5,25 38.5,23.5 L38.5,26.2 L9.5,26.2 Z" />
+    <!-- Red tomato slice -->
+    <path
+        android:fillColor="#EF4444"
+        android:pathData="M11,25.5 L37,25.5 L37,27.8 L11,27.8 Z" />
+    <!-- Melted cheddar cheese -->
+    <path
+        android:fillColor="#FACC15"
+        android:pathData="M10.5,27.2 L37.5,27.2 L37.5,29.5 L32,29.5 L28.5,32.2 L25,29.5 L18,29.5 L15,31.4 L12.5,29.5 L10.5,29.5 Z" />
+    <!-- Juicy beef patty -->
+    <path
+        android:fillColor="#7C2D12"
+        android:pathData="M11.5,29.2 L36.5,29.2 C38,29.2 38.5,30.2 38.5,31.5 C38.5,32.8 37.8,33.8 36.5,33.8 L11.5,33.8 C10.2,33.8 9.5,32.8 9.5,31.5 C9.5,30.2 10.2,29.2 11.5,29.2 Z" />
+    <!-- Bottom bun -->
+    <path
+        android:fillColor="#EA580C"
+        android:pathData="M11,33.8 L37,33.8 L37,35.6 C37,37.8 35.2,39 33,39 L15,39 C12.8,39 11,37.8 11,35.6 Z" />
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M11,33.8 L37,33.8 L37,35.4 C37,36.8 35.5,37.4 33.5,37.4 L14.5,37.4 C12.5,37.4 11,36.8 11,35.4 Z" />
+</vector>

@@ -1,10 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,6 +29,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,15 +44,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.MainUiState
 import com.example.ui.components.BankingCard
@@ -61,6 +66,9 @@ import com.example.ui.theme.BankingBlue
 import com.example.ui.theme.BankingBlueSoft
 import com.example.ui.theme.BankingNavy
 import com.example.ui.theme.BankingSky
+import com.example.ui.theme.BdvCrimson
+import com.example.ui.theme.BdvCrimsonBright
+import com.example.ui.theme.BdvCrimsonDark
 import com.example.ui.theme.ExpenseRed
 import com.example.ui.theme.ExpenseRedBg
 import com.example.ui.theme.IncomeGreen
@@ -73,13 +81,15 @@ import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.WarningAmberBg
 import com.example.util.DateUtils
 import com.example.util.MoneyFormatter
+import kotlinx.coroutines.launch
 import java.math.BigDecimal
 
 @Composable
 fun HomeScreen(
     uiState: MainUiState,
-    onAddIncome: () -> Unit,
-    onAddExpense: () -> Unit,
+    onAddIncome: (defaultToBdv: Boolean) -> Unit,
+    onAddExpense: (defaultToBdv: Boolean) -> Unit,
+    onOpenP2p: (defaultSellUsdt: Boolean) -> Unit,
     onRefreshRate: () -> Unit,
     onOpenRateDialog: () -> Unit,
     onViewAllHistory: () -> Unit,
@@ -96,13 +106,16 @@ fun HomeScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Hero Balance Card
+        // Hero Balance Card (swipeable: USD total <-> BDV Bolívares)
         item(key = "hero_balance") {
             HeroBalanceCard(
                 totalBalanceUsd = uiState.totalBalanceUsd,
                 balanceReferenceBs = uiState.balanceReferenceBs,
+                totalBalanceBs = uiState.totalBalanceBs,
+                balanceBsReferenceUsd = uiState.balanceBsReferenceUsd,
                 onAddIncome = onAddIncome,
-                onAddExpense = onAddExpense
+                onAddExpense = onAddExpense,
+                onOpenP2p = onOpenP2p
             )
         }
 
@@ -187,9 +200,32 @@ fun HomeScreen(
 private fun HeroBalanceCard(
     totalBalanceUsd: BigDecimal,
     balanceReferenceBs: BigDecimal?,
-    onAddIncome: () -> Unit,
-    onAddExpense: () -> Unit
+    totalBalanceBs: BigDecimal,
+    balanceBsReferenceUsd: BigDecimal?,
+    onAddIncome: (defaultToBdv: Boolean) -> Unit,
+    onAddExpense: (defaultToBdv: Boolean) -> Unit,
+    onOpenP2p: (defaultSellUsdt: Boolean) -> Unit
 ) {
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val coroutineScope = rememberCoroutineScope()
+    val isBdvPage = pagerState.currentPage == 1
+
+    val cardStartColor by animateColorAsState(
+        targetValue = if (isBdvPage) BdvCrimsonDark else BankingNavy,
+        animationSpec = tween(durationMillis = 260),
+        label = "hero_card_start"
+    )
+    val cardMidColor by animateColorAsState(
+        targetValue = if (isBdvPage) BdvCrimson else BankingBlue,
+        animationSpec = tween(durationMillis = 260),
+        label = "hero_card_mid"
+    )
+    val cardEndColor by animateColorAsState(
+        targetValue = if (isBdvPage) BdvCrimsonBright else BankingSky,
+        animationSpec = tween(durationMillis = 260),
+        label = "hero_card_end"
+    )
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -200,73 +236,120 @@ private fun HeroBalanceCard(
                 .fillMaxWidth()
                 .background(
                     Brush.linearGradient(
-                        colors = listOf(BankingNavy, BankingBlue, BankingSky)
+                        colors = listOf(cardStartColor, cardMidColor, cardEndColor)
                     )
                 )
                 .padding(20.dp)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "Saldo total disponible",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.White.copy(alpha = 0.85f)
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = MoneyFormatter.formatUsd(totalBalanceUsd),
-                    style = MaterialTheme.typography.displaySmall,
-                    color = Color.White,
-                    modifier = Modifier.testTag("home_total_balance")
-                )
-                if (balanceReferenceBs != null) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Referencia hoy: ${MoneyFormatter.formatBs(balanceReferenceBs)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.88f)
-                    )
-                }
-                Spacer(modifier = Modifier.height(18.dp))
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val textMeasurer = rememberTextMeasurer()
-                    val density = LocalDensity.current
-                    val labelStyle = MaterialTheme.typography.labelLarge
-                    val incomeTextPx = textMeasurer.measure("Agregar ingreso", style = labelStyle).size.width
-                    val expenseTextPx = textMeasurer.measure("Agregar gasto", style = labelStyle).size.width
-                    val widestTextDp = with(density) { maxOf(incomeTextPx, expenseTextPx).toDp() }
-                    // Icon (18.dp) + gap (6.dp) + horizontal padding (24.dp) + extra breathing room (12.dp)
-                    val requiredHalfWidth = widestTextDp + 60.dp
-                    val fitsSideBySide = (requiredHalfWidth * 2 + 10.dp) <= maxWidth
-
-                    if (fitsSideBySide) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            HeroIncomeButton(
-                                onClick = onAddIncome,
-                                modifier = Modifier.weight(1f)
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_balance_pager")
+                ) { page ->
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (page == 0) {
+                            Text(
+                                text = "Saldo total disponible",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White.copy(alpha = 0.85f)
                             )
-                            HeroExpenseButton(
-                                onClick = onAddExpense,
-                                modifier = Modifier.weight(1f)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = MoneyFormatter.formatUsd(totalBalanceUsd),
+                                style = MaterialTheme.typography.displaySmall,
+                                color = Color.White,
+                                modifier = Modifier.testTag("home_total_balance")
                             )
-                        }
-                    } else {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            HeroIncomeButton(
-                                onClick = onAddIncome,
-                                modifier = Modifier.fillMaxWidth()
+                            if (balanceReferenceBs != null) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Referencia hoy: ${MoneyFormatter.formatBs(balanceReferenceBs)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White.copy(alpha = 0.88f)
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "Saldo en bolívares (Cuenta BDV)",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White.copy(alpha = 0.85f)
                             )
-                            HeroExpenseButton(
-                                onClick = onAddExpense,
-                                modifier = Modifier.fillMaxWidth()
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = MoneyFormatter.formatBs(totalBalanceBs),
+                                style = MaterialTheme.typography.displaySmall,
+                                color = Color.White,
+                                modifier = Modifier.testTag("home_total_balance_bs")
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = if (balanceBsReferenceUsd != null) {
+                                    "Referencia hoy: ${MoneyFormatter.formatUsd(balanceBsReferenceUsd)} · Aparte de tu saldo USD"
+                                } else {
+                                    "Saldo exclusivo en bolívares (aparte de USD)"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.88f)
                             )
                         }
                     }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            val targetPage = if (pagerState.currentPage == 0) 1 else 0
+                            coroutineScope.launch { pagerState.animateScrollToPage(targetPage) }
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(2) { index ->
+                            val selected = pagerState.currentPage == index
+                            Box(
+                                modifier = Modifier
+                                    .height(6.dp)
+                                    .width(if (selected) 20.dp else 6.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (selected) Color.White else Color.White.copy(alpha = 0.4f)
+                                    )
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (isBdvPage) "Desliza para ver Saldo USD" else "Desliza para ver Cuenta BDV",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.82f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HeroIncomeButton(
+                        onClick = { onAddIncome(isBdvPage) },
+                        contentColor = cardStartColor,
+                        modifier = Modifier.weight(1f)
+                    )
+                    HeroExpenseButton(
+                        onClick = { onAddExpense(isBdvPage) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    HeroP2pButton(
+                        onClick = { onOpenP2p(!isBdvPage) },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
@@ -276,16 +359,17 @@ private fun HeroBalanceCard(
 @Composable
 private fun HeroIncomeButton(
     onClick: () -> Unit,
+    contentColor: Color = BankingNavy,
     modifier: Modifier = Modifier
 ) {
     Button(
         onClick = onClick,
         colors = ButtonDefaults.buttonColors(
             containerColor = Color.White,
-            contentColor = BankingNavy
+            contentColor = contentColor
         ),
-        shape = RoundedCornerShape(14.dp),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+        shape = RoundedCornerShape(12.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
             .testTag("home_add_income_button")
@@ -293,13 +377,16 @@ private fun HeroIncomeButton(
         Icon(
             imageVector = Icons.Filled.Add,
             contentDescription = null,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(16.dp)
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(4.dp))
         Text(
-            text = "Agregar ingreso",
-            style = MaterialTheme.typography.labelLarge,
-            softWrap = true
+            text = "Ingreso",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -319,8 +406,8 @@ private fun HeroExpenseButton(
             1.dp,
             Color.White.copy(alpha = 0.45f)
         ),
-        shape = RoundedCornerShape(14.dp),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+        shape = RoundedCornerShape(12.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
             .testTag("home_add_expense_button")
@@ -328,13 +415,54 @@ private fun HeroExpenseButton(
         Icon(
             imageVector = Icons.Filled.Remove,
             contentDescription = null,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(16.dp)
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(4.dp))
         Text(
-            text = "Agregar gasto",
-            style = MaterialTheme.typography.labelLarge,
-            softWrap = true
+            text = "Gasto",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun HeroP2pButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedButton(
+        onClick = onClick,
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = Color.White.copy(alpha = 0.14f),
+            contentColor = Color.White
+        ),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            Color.White.copy(alpha = 0.45f)
+        ),
+        shape = RoundedCornerShape(12.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .testTag("home_p2p_button")
+    ) {
+        Icon(
+            imageVector = Icons.Filled.SwapHoriz,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = "P2P",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

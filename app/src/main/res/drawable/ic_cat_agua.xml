@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#E0F2FE"
+        android:pathData="M24,24m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />
+    <!-- Vivid blue water droplet -->
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M24,9 C24,9 35.5,21.8 35.5,28.8 C35.5,35.2 30.4,39.8 24,39.8 C17.6,39.8 12.5,35.2 12.5,28.8 C12.5,21.8 24,9 24,9 Z" />
+    <!-- Lighter aqua inner glow -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M24,13.5 C24,13.5 32.2,23.2 32.2,28.5 C32.2,33.2 28.6,36.6 24,36.6 C19.4,36.6 15.8,33.2 15.8,28.5 C15.8,23.2 24,13.5 24,13.5 Z" />
+    <!-- Glossy white highlight -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M18.8,26 C18.2,29 19.4,32.2 21.8,33.4 C20.2,31.4 19.8,28.6 20.6,26.2 Z" />
+</vector>

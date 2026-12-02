@@ -30,8 +30,20 @@ interface FinanceRepository {
     suspend fun saveInitialBalance(amountUsd: BigDecimal)
     suspend fun saveMonthlyBudget(budgetUsd: BigDecimal?)
 
-    suspend fun addIncome(amountUsdt: BigDecimal, description: String, dateKey: String): Long
-    suspend fun updateIncome(id: Long, amountUsdt: BigDecimal, description: String, dateKey: String)
+    suspend fun addIncome(
+        amountUsdt: BigDecimal,
+        description: String,
+        dateKey: String,
+        currency: CurrencyCode = CurrencyCode.USD
+    ): Long
+
+    suspend fun updateIncome(
+        id: Long,
+        amountUsdt: BigDecimal,
+        description: String,
+        dateKey: String,
+        currency: CurrencyCode = CurrencyCode.USD
+    )
 
     suspend fun addExpense(
         description: String,
@@ -40,7 +52,8 @@ interface FinanceRepository {
         exchangeRate: BigDecimal?,
         dateKey: String,
         fixedExpenseId: Long? = null,
-        fixedExpenseMonthKey: String? = null
+        fixedExpenseMonthKey: String? = null,
+        deductFromVesBalance: Boolean = false
     ): Long
 
     suspend fun updateExpense(
@@ -49,10 +62,18 @@ interface FinanceRepository {
         currency: CurrencyCode,
         originalAmount: BigDecimal,
         exchangeRate: BigDecimal?,
-        dateKey: String
+        dateKey: String,
+        deductFromVesBalance: Boolean = false
     )
 
     suspend fun deleteTransaction(id: Long)
+
+    suspend fun addP2pTransfer(
+        isSellingUsdt: Boolean,
+        inputAmount: BigDecimal,
+        exchangeRate: BigDecimal,
+        dateKey: String
+    )
 
     suspend fun addLoan(
         direction: LoanDirection,
@@ -242,7 +263,8 @@ class RoomFinanceRepository(
     override suspend fun addIncome(
         amountUsdt: BigDecimal,
         description: String,
-        dateKey: String
+        dateKey: String,
+        currency: CurrencyCode
     ): Long {
         require(amountUsdt > BigDecimal.ZERO) { "El monto debe ser mayor que cero" }
         val cleanDescription = description.trim()
@@ -250,17 +272,20 @@ class RoomFinanceRepository(
         require(DateUtils.isValidDateKey(dateKey)) { "Fecha inválida" }
         require(!DateUtils.isFutureDate(dateKey, todayProvider())) { "No se permiten fechas futuras" }
 
+        val affectsUsdBalance = currency == CurrencyCode.USD
+        val usdEquiv = if (affectsUsdBalance) amountUsdt else BigDecimal.ZERO
+
         return transactionDao.insert(
             TransactionEntity(
                 type = TransactionType.INCOME.name,
                 description = cleanDescription,
-                currency = CurrencyCode.USD.name,
+                currency = currency.name,
                 originalAmount = amountUsdt.toStorageString(),
                 exchangeRate = null,
-                usdEquivalent = amountUsdt.toStorageString(),
+                usdEquivalent = usdEquiv.toStorageString(),
                 dateKey = dateKey,
                 createdAtMillis = clock(),
-                affectsBalance = true
+                affectsBalance = affectsUsdBalance
             )
         )
     }
@@ -269,7 +294,8 @@ class RoomFinanceRepository(
         id: Long,
         amountUsdt: BigDecimal,
         description: String,
-        dateKey: String
+        dateKey: String,
+        currency: CurrencyCode
     ) {
         require(amountUsdt > BigDecimal.ZERO) { "El monto debe ser mayor que cero" }
         val cleanDescription = description.trim()
@@ -278,14 +304,17 @@ class RoomFinanceRepository(
         require(!DateUtils.isFutureDate(dateKey, todayProvider())) { "No se permiten fechas futuras" }
 
         val existing = transactionDao.getById(id) ?: return
+        val affectsUsdBalance = currency == CurrencyCode.USD
+        val usdEquiv = if (affectsUsdBalance) amountUsdt else BigDecimal.ZERO
         transactionDao.update(
             existing.copy(
                 description = cleanDescription,
-                currency = CurrencyCode.USD.name,
+                currency = currency.name,
                 originalAmount = amountUsdt.toStorageString(),
                 exchangeRate = null,
-                usdEquivalent = amountUsdt.toStorageString(),
-                dateKey = dateKey
+                usdEquivalent = usdEquiv.toStorageString(),
+                dateKey = dateKey,
+                affectsBalance = affectsUsdBalance
             )
         )
     }
@@ -297,7 +326,8 @@ class RoomFinanceRepository(
         exchangeRate: BigDecimal?,
         dateKey: String,
         fixedExpenseId: Long?,
-        fixedExpenseMonthKey: String?
+        fixedExpenseMonthKey: String?,
+        deductFromVesBalance: Boolean
     ): Long {
         val cleanDescription = description.trim()
         require(cleanDescription.isNotEmpty()) { "Indica en qué gastaste el dinero" }
@@ -305,7 +335,12 @@ class RoomFinanceRepository(
         require(DateUtils.isValidDateKey(dateKey)) { "Fecha inválida" }
         require(!DateUtils.isFutureDate(dateKey, todayProvider())) { "No se permiten fechas futuras" }
 
-        val (storedRate, usdEquiv) = computeUsdEquivalent(currency, originalAmount, exchangeRate)
+        val isBdvDirect = currency == CurrencyCode.VES && deductFromVesBalance
+        val (storedRate, usdEquiv) = if (isBdvDirect) {
+            null to BigDecimal.ZERO
+        } else {
+            computeUsdEquivalent(currency, originalAmount, exchangeRate)
+        }
         return transactionDao.insert(
             TransactionEntity(
                 type = TransactionType.EXPENSE.name,
@@ -316,7 +351,7 @@ class RoomFinanceRepository(
                 usdEquivalent = usdEquiv.toStorageString(),
                 dateKey = dateKey,
                 createdAtMillis = clock(),
-                affectsBalance = true,
+                affectsBalance = !isBdvDirect,
                 fixedExpenseId = fixedExpenseId,
                 fixedExpenseMonthKey = fixedExpenseMonthKey
             )
@@ -329,7 +364,8 @@ class RoomFinanceRepository(
         currency: CurrencyCode,
         originalAmount: BigDecimal,
         exchangeRate: BigDecimal?,
-        dateKey: String
+        dateKey: String,
+        deductFromVesBalance: Boolean
     ) {
         val cleanDescription = description.trim()
         require(cleanDescription.isNotEmpty()) { "Indica en qué gastaste el dinero" }
@@ -338,7 +374,12 @@ class RoomFinanceRepository(
         require(!DateUtils.isFutureDate(dateKey, todayProvider())) { "No se permiten fechas futuras" }
 
         val existing = transactionDao.getById(id) ?: return
-        val (storedRate, usdEquiv) = computeUsdEquivalent(currency, originalAmount, exchangeRate)
+        val isBdvDirect = currency == CurrencyCode.VES && deductFromVesBalance
+        val (storedRate, usdEquiv) = if (isBdvDirect) {
+            null to BigDecimal.ZERO
+        } else {
+            computeUsdEquivalent(currency, originalAmount, exchangeRate)
+        }
         transactionDao.update(
             existing.copy(
                 description = cleanDescription,
@@ -346,7 +387,8 @@ class RoomFinanceRepository(
                 originalAmount = originalAmount.toStorageString(),
                 exchangeRate = storedRate?.toStorageString(),
                 usdEquivalent = usdEquiv.toStorageString(),
-                dateKey = dateKey
+                dateKey = dateKey,
+                affectsBalance = !isBdvDirect
             )
         )
     }
@@ -361,6 +403,85 @@ class RoomFinanceRepository(
                 loanDao.deleteById(tx.loanId)
             } else {
                 transactionDao.deleteById(id)
+            }
+        }
+    }
+
+    override suspend fun addP2pTransfer(
+        isSellingUsdt: Boolean,
+        inputAmount: BigDecimal,
+        exchangeRate: BigDecimal,
+        dateKey: String
+    ) {
+        require(inputAmount > BigDecimal.ZERO) { "El monto debe ser mayor que cero" }
+        require(exchangeRate > BigDecimal.ZERO) { "La tasa debe ser mayor que cero" }
+        require(DateUtils.isValidDateKey(dateKey)) { "Fecha inválida" }
+        require(!DateUtils.isFutureDate(dateKey, todayProvider())) { "No se permiten fechas futuras" }
+
+        val now = clock()
+        runInTransaction {
+            if (isSellingUsdt) {
+                val amountUsd = inputAmount
+                val amountBs = MoneyFormatter.convertUsdToBs(amountUsd, exchangeRate)
+                require(amountBs > BigDecimal.ZERO) { "El monto resultante en bolívares debe ser mayor que cero" }
+
+                transactionDao.insert(
+                    TransactionEntity(
+                        type = TransactionType.EXPENSE.name,
+                        description = "Venta P2P USDT",
+                        currency = CurrencyCode.USD.name,
+                        originalAmount = amountUsd.toStorageString(),
+                        exchangeRate = exchangeRate.toStorageString(),
+                        usdEquivalent = amountUsd.toStorageString(),
+                        dateKey = dateKey,
+                        createdAtMillis = now,
+                        affectsBalance = true
+                    )
+                )
+                transactionDao.insert(
+                    TransactionEntity(
+                        type = TransactionType.INCOME.name,
+                        description = "Venta P2P recibida en BDV",
+                        currency = CurrencyCode.VES.name,
+                        originalAmount = amountBs.toStorageString(),
+                        exchangeRate = exchangeRate.toStorageString(),
+                        usdEquivalent = BigDecimal.ZERO.toStorageString(),
+                        dateKey = dateKey,
+                        createdAtMillis = now + 1,
+                        affectsBalance = false
+                    )
+                )
+            } else {
+                val amountBs = inputAmount
+                val amountUsd = MoneyFormatter.convertBsToUsd(amountBs, exchangeRate)
+                require(amountUsd > BigDecimal.ZERO) { "El monto resultante en dólares debe ser mayor que cero" }
+
+                transactionDao.insert(
+                    TransactionEntity(
+                        type = TransactionType.EXPENSE.name,
+                        description = "Compra P2P desde BDV",
+                        currency = CurrencyCode.VES.name,
+                        originalAmount = amountBs.toStorageString(),
+                        exchangeRate = exchangeRate.toStorageString(),
+                        usdEquivalent = BigDecimal.ZERO.toStorageString(),
+                        dateKey = dateKey,
+                        createdAtMillis = now,
+                        affectsBalance = false
+                    )
+                )
+                transactionDao.insert(
+                    TransactionEntity(
+                        type = TransactionType.INCOME.name,
+                        description = "Compra P2P USDT",
+                        currency = CurrencyCode.USD.name,
+                        originalAmount = amountUsd.toStorageString(),
+                        exchangeRate = exchangeRate.toStorageString(),
+                        usdEquivalent = amountUsd.toStorageString(),
+                        dateKey = dateKey,
+                        createdAtMillis = now + 1,
+                        affectsBalance = true
+                    )
+                )
             }
         }
     }

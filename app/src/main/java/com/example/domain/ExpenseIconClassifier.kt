@@ -53,6 +53,27 @@ object ExpenseIconClassifier {
 
     val brandCatalog: List<BrandEntry> = listOf(
         BrandEntry(
+            id = "bdv",
+            displayName = "Banco de Venezuela",
+            logoResName = "logo_bdv",
+            fallbackCategory = ExpenseCategory.MERCADO,
+            aliases = listOf("bdv", "banco de venezuela", "bdvapp", "bdv app")
+        ),
+        BrandEntry(
+            id = "triunfobet",
+            displayName = "TriunfoBet",
+            logoResName = "logo_triunfobet",
+            fallbackCategory = ExpenseCategory.COMIDA,
+            aliases = listOf("triunfobet", "triunfo bet", "parley", "parleys", "parlay", "parlays")
+        ),
+        BrandEntry(
+            id = "usdt",
+            displayName = "USDT",
+            logoResName = "logo_usdt",
+            fallbackCategory = ExpenseCategory.MERCADO,
+            aliases = listOf("usdt", "tether")
+        ),
+        BrandEntry(
             id = "farmatodo",
             displayName = "Farmatodo",
             logoResName = "logo_farmatodo",
@@ -167,7 +188,7 @@ object ExpenseIconClassifier {
             displayName = "KFC",
             logoResName = "logo_kfc",
             fallbackCategory = ExpenseCategory.COMIDA,
-            aliases = listOf("kfc", "kentucky fried chicken")
+            aliases = listOf("kfc", "fkc", "kentucky fried chicken")
         ),
         BrandEntry(
             id = "mcdonalds",
@@ -240,7 +261,7 @@ object ExpenseIconClassifier {
             displayName = "Cashea",
             logoResName = "logo_cashea",
             fallbackCategory = ExpenseCategory.MERCADO,
-            aliases = listOf("cashea")
+            aliases = listOf("cashea", "cachea")
         ),
         BrandEntry(
             id = "pedidosya",
@@ -649,6 +670,9 @@ object ExpenseIconClassifier {
         )
     }
 
+    private val compiledBdvRules: List<CompiledRule<BrandEntry>> =
+        compiledBrands.filter { it.item.id == "bdv" }
+
     fun normalize(raw: String): String {
         if (raw.isBlank()) return ""
         val decomposed = Normalizer.normalize(raw, Normalizer.Form.NFD)
@@ -664,9 +688,20 @@ object ExpenseIconClassifier {
         return normalized.split(' ').filter { it.isNotEmpty() }
     }
 
+    fun classifyBrandOnly(description: String): BrandEntry? {
+        val tokens = tokenize(description)
+        if (tokens.isEmpty()) return null
+        findFirstMatch(tokens, compiledBdvRules)?.let { return it }
+        return findFirstMatch(tokens, compiledBrands)
+    }
+
     fun classify(description: String): ExpenseIconMatch {
         val tokens = tokenize(description)
         if (tokens.isEmpty()) return ExpenseIconMatch.Generic
+
+        findFirstMatch(tokens, compiledBdvRules)?.let { bdv ->
+            return ExpenseIconMatch.Brand(bdv)
+        }
 
         findFirstMatch(tokens, compiledBrands)?.let { brand ->
             return ExpenseIconMatch.Brand(brand)

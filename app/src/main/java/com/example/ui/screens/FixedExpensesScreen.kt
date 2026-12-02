@@ -405,7 +405,6 @@ private fun FixedExpenseFormDialog(
                         errorText = null
                     },
                     label = { Text("Nombre") },
-                    placeholder = { Text("Ej. Internet fibra, Alquiler") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -416,15 +415,15 @@ private fun FixedExpenseFormDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SaldoFilterChip(
-                        selected = currency == CurrencyCode.USD,
-                        onClick = { currencyName = CurrencyCode.USD.name },
-                        label = "Dólares (USD)",
+                        selected = currency == CurrencyCode.VES,
+                        onClick = { currencyName = CurrencyCode.VES.name },
+                        label = "Bolívares",
                         modifier = Modifier.weight(1f)
                     )
                     SaldoFilterChip(
-                        selected = currency == CurrencyCode.VES,
-                        onClick = { currencyName = CurrencyCode.VES.name },
-                        label = "Bolívares (Bs)",
+                        selected = currency == CurrencyCode.USD,
+                        onClick = { currencyName = CurrencyCode.USD.name },
+                        label = "Dólares",
                         modifier = Modifier.weight(1f)
                     )
                 }

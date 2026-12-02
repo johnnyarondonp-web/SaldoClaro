@@ -85,4 +85,14 @@ class FinanceLogicUnitTest {
         assertTrue(over.isExceeded)
         assertEquals(0, BigDecimal("-15.00").compareTo(over.availableUsd))
     }
+
+    @Test
+    fun `Pago movil commission applies 0_30 percent with 14 Bs minimum`() {
+        assertEquals(0, BigDecimal("14.00").compareTo(FinanceCalculator.calculatePagoMovilCommission(BigDecimal("100.00"))))
+        assertEquals(0, BigDecimal("14.00").compareTo(FinanceCalculator.calculatePagoMovilCommission(BigDecimal("1000.00"))))
+        assertEquals(0, BigDecimal("14.00").compareTo(FinanceCalculator.calculatePagoMovilCommission(BigDecimal("4666.00"))))
+        assertEquals(0, BigDecimal("14.00").compareTo(FinanceCalculator.calculatePagoMovilCommission(BigDecimal("4667.00"))))
+        assertEquals(0, BigDecimal("15.00").compareTo(FinanceCalculator.calculatePagoMovilCommission(BigDecimal("5000.00"))))
+        assertEquals(0, BigDecimal("30.00").compareTo(FinanceCalculator.calculatePagoMovilCommission(BigDecimal("10000.00"))))
+    }
 }

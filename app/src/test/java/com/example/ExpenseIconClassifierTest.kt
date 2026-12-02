@@ -4,6 +4,7 @@ import com.example.domain.ExpenseCategory
 import com.example.domain.ExpenseIconClassifier
 import com.example.domain.ExpenseIconMatch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -35,6 +36,14 @@ class ExpenseIconClassifierTest {
         assertEquals(
             ExpenseIconMatch.Category(ExpenseCategory.HAMBURGUESA),
             ExpenseIconClassifier.classify("Combo burger doble")
+        )
+        assertEquals(
+            "kfc",
+            (ExpenseIconClassifier.classify("Combo en FKC") as ExpenseIconMatch.Brand).entry.id
+        )
+        assertEquals(
+            "cashea",
+            (ExpenseIconClassifier.classify("Cuota de cachea") as ExpenseIconMatch.Brand).entry.id
         )
     }
 
@@ -169,11 +178,44 @@ class ExpenseIconClassifierTest {
     }
 
     @Test
-    fun allThirtyTwoBrandsAndTwentyCategoriesAreReachable() {
-        assertEquals(32, ExpenseIconClassifier.brandCatalog.size)
+    fun bdvAlwaysWinsAndTriunfobetUsdtAndPhrasesMatchAcrossMovements() {
+        // BDV ALWAYS wins even alongside other brands or inside phrases
+        assertEquals("bdv", ExpenseIconClassifier.classifyBrandOnly("Transferencia BDV")?.id)
+        assertEquals("bdv", ExpenseIconClassifier.classifyBrandOnly("Compra en Farmatodo BDV")?.id)
+        assertEquals("bdv", ExpenseIconClassifier.classifyBrandOnly("Pago desde Banco de Venezuela")?.id)
+        assertEquals(
+            "bdv",
+            (ExpenseIconClassifier.classify("Pago móvil en BDV") as ExpenseIconMatch.Brand).entry.id
+        )
+
+        // TriunfoBet matches triunfobet and parley variants
+        assertEquals("triunfobet", ExpenseIconClassifier.classifyBrandOnly("Triunfobet")?.id)
+        assertEquals("triunfobet", ExpenseIconClassifier.classifyBrandOnly("Parley NBA de hoy")?.id)
+        assertEquals("triunfobet", ExpenseIconClassifier.classifyBrandOnly("Ganancia de parley")?.id)
+        assertEquals(
+            "triunfobet",
+            (ExpenseIconClassifier.classify("Recarga en Triunfo Bet") as ExpenseIconMatch.Brand).entry.id
+        )
+
+        // USDT matches anywhere in a phrase
+        assertEquals("usdt", ExpenseIconClassifier.classifyBrandOnly("Venta P2P USDT")?.id)
+        assertEquals("usdt", ExpenseIconClassifier.classifyBrandOnly("Cambio de 50 USDT")?.id)
+
+        // Existing brands also match inside phrases (not only standalone)
+        assertEquals("farmatodo", ExpenseIconClassifier.classifyBrandOnly("Chuchería en Farmatodo")?.id)
+        assertNull(ExpenseIconClassifier.classifyBrandOnly("Hamburguesa con queso"))
+        assertNull(ExpenseIconClassifier.classifyBrandOnly("Regalo sorpresa"))
+    }
+
+    @Test
+    fun allThirtyFiveBrandsAndTwentyCategoriesAreReachable() {
+        assertEquals(35, ExpenseIconClassifier.brandCatalog.size)
         assertEquals(20, ExpenseIconClassifier.categoryCatalog.size)
 
         val sampleBrands = mapOf(
+            "Transferencia BDV" to "bdv",
+            "Parley Triunfobet" to "triunfobet",
+            "Cambio USDT" to "usdt",
             "Farmatodo" to "farmatodo",
             "Farmago" to "farmago",
             "Locatel" to "locatel",

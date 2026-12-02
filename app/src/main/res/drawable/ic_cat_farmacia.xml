@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#ECFDF5"
+        android:pathData="M24,24m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />
+    <!-- Pharmacy cross pill box -->
+    <path
+        android:fillColor="#16A34A"
+        android:pathData="M14,13 L28,13 C30.2,13 32,14.8 32,17 L32,31 C32,33.2 30.2,35 28,35 L14,35 C11.8,35 10,33.2 10,31 L10,17 C10,14.8 11.8,13 14,13 Z" />
+    <!-- Crisp white medical cross -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M19,17 L23,17 L23,22 L28,22 L28,26 L23,26 L23,31 L19,31 L19,26 L14,26 L14,22 L19,22 Z" />
+    <!-- Tilted red & white medicine capsule -->
+    <path
+        android:fillColor="#EF4444"
+        android:pathData="M28.5,24.5 C30.5,22.5 33.8,22.5 35.8,24.5 L37.2,25.9 C39.2,27.9 39.2,31.2 37.2,33.2 L33.5,36.9 L24.8,28.2 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#CBD5E1"
+        android:strokeWidth="0.8"
+        android:pathData="M24.8,28.2 L33.5,36.9 L31.2,39.2 C29.2,41.2 25.9,41.2 23.9,39.2 L22.5,37.8 C20.5,35.8 20.5,32.5 22.5,30.5 Z" />
+</vector>

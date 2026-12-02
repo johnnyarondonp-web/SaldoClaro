@@ -47,6 +47,8 @@ data class MainUiState(
     val rateSync: RateSyncState = RateSyncState(),
     val totalBalanceUsd: BigDecimal = BigDecimal.ZERO,
     val balanceReferenceBs: BigDecimal? = null,
+    val totalBalanceBs: BigDecimal = BigDecimal.ZERO,
+    val balanceBsReferenceUsd: BigDecimal? = null,
     val transactions: List<FinanceTransaction> = emptyList(),
     val currentMonthSummary: MonthlySummary = MonthlySummary(
         monthKey = DateUtils.currentMonthKey(),
@@ -102,9 +104,15 @@ class MainViewModel(
             settings.initialBalanceUsd,
             transactions
         )
+        val totalBalanceBs = FinanceCalculator.calculateTotalBalanceBs(transactions)
         val activeRate = settings.activeRate
         val balanceRefBs = if (activeRate != null && activeRate > BigDecimal.ZERO) {
             MoneyFormatter.convertUsdToBs(totalBalanceUsd, activeRate)
+        } else {
+            null
+        }
+        val balanceBsRefUsd = if (activeRate != null && activeRate > BigDecimal.ZERO) {
+            MoneyFormatter.convertBsToUsd(totalBalanceBs, activeRate)
         } else {
             null
         }
@@ -125,6 +133,8 @@ class MainViewModel(
             rateSync = rateSync,
             totalBalanceUsd = totalBalanceUsd,
             balanceReferenceBs = balanceRefBs,
+            totalBalanceBs = totalBalanceBs,
+            balanceBsReferenceUsd = balanceBsRefUsd,
             transactions = transactions,
             currentMonthSummary = currentMonthSummary,
             currentMonthBudget = currentMonthBudget,
@@ -205,11 +215,22 @@ class MainViewModel(
         }
     }
 
-    fun addIncome(amountUsdt: BigDecimal, description: String, dateKey: String, onDone: () -> Unit) {
+    fun addIncome(
+        amount: BigDecimal,
+        description: String,
+        dateKey: String,
+        currency: CurrencyCode = CurrencyCode.USD,
+        onDone: () -> Unit
+    ) {
         viewModelScope.launch {
             try {
-                financeRepository.addIncome(amountUsdt, description, dateKey)
-                _snackbarMessages.tryEmit("Ingreso registrado")
+                financeRepository.addIncome(amount, description, dateKey, currency)
+                val msg = if (currency == CurrencyCode.VES) {
+                    "Ingreso en bolívares registrado en Cuenta BDV"
+                } else {
+                    "Ingreso registrado"
+                }
+                _snackbarMessages.tryEmit(msg)
                 onDone()
             } catch (e: Exception) {
                 _snackbarMessages.tryEmit(e.message ?: "Error al registrar ingreso")
@@ -217,10 +238,17 @@ class MainViewModel(
         }
     }
 
-    fun updateIncome(id: Long, amountUsdt: BigDecimal, description: String, dateKey: String, onDone: () -> Unit) {
+    fun updateIncome(
+        id: Long,
+        amount: BigDecimal,
+        description: String,
+        dateKey: String,
+        currency: CurrencyCode = CurrencyCode.USD,
+        onDone: () -> Unit
+    ) {
         viewModelScope.launch {
             try {
-                financeRepository.updateIncome(id, amountUsdt, description, dateKey)
+                financeRepository.updateIncome(id, amount, description, dateKey, currency)
                 _snackbarMessages.tryEmit("Ingreso actualizado")
                 onDone()
             } catch (e: Exception) {
@@ -235,6 +263,7 @@ class MainViewModel(
         originalAmount: BigDecimal,
         exchangeRate: BigDecimal?,
         dateKey: String,
+        deductFromVesBalance: Boolean = false,
         onDone: () -> Unit
     ) {
         viewModelScope.launch {
@@ -244,9 +273,15 @@ class MainViewModel(
                     currency = currency,
                     originalAmount = originalAmount,
                     exchangeRate = exchangeRate,
-                    dateKey = dateKey
+                    dateKey = dateKey,
+                    deductFromVesBalance = deductFromVesBalance
                 )
-                _snackbarMessages.tryEmit("Gasto registrado")
+                val msg = if (currency == CurrencyCode.VES && deductFromVesBalance) {
+                    "Gasto descontado de Cuenta BDV"
+                } else {
+                    "Gasto registrado"
+                }
+                _snackbarMessages.tryEmit(msg)
                 onDone()
             } catch (e: Exception) {
                 _snackbarMessages.tryEmit(e.message ?: "Error al registrar gasto")
@@ -261,6 +296,7 @@ class MainViewModel(
         originalAmount: BigDecimal,
         exchangeRate: BigDecimal?,
         dateKey: String,
+        deductFromVesBalance: Boolean = false,
         onDone: () -> Unit
     ) {
         viewModelScope.launch {
@@ -271,12 +307,43 @@ class MainViewModel(
                     currency = currency,
                     originalAmount = originalAmount,
                     exchangeRate = exchangeRate,
-                    dateKey = dateKey
+                    dateKey = dateKey,
+                    deductFromVesBalance = deductFromVesBalance
                 )
                 _snackbarMessages.tryEmit("Gasto actualizado")
                 onDone()
             } catch (e: Exception) {
                 _snackbarMessages.tryEmit(e.message ?: "Error al actualizar gasto")
+            }
+        }
+    }
+
+    fun addP2pTransfer(
+        isSellingUsdt: Boolean,
+        inputAmount: BigDecimal,
+        exchangeRate: BigDecimal,
+        dateKey: String,
+        onDone: () -> Unit
+    ) {
+        viewModelScope.launch {
+            try {
+                financeRepository.addP2pTransfer(
+                    isSellingUsdt = isSellingUsdt,
+                    inputAmount = inputAmount,
+                    exchangeRate = exchangeRate,
+                    dateKey = dateKey
+                )
+                val msg = if (isSellingUsdt) {
+                    val bs = MoneyFormatter.convertUsdToBs(inputAmount, exchangeRate)
+                    "P2P registrado: -${MoneyFormatter.formatUsdt(inputAmount)} → +${MoneyFormatter.formatBs(bs)} en BDV"
+                } else {
+                    val usd = MoneyFormatter.convertBsToUsd(inputAmount, exchangeRate)
+                    "P2P registrado: -${MoneyFormatter.formatBs(inputAmount)} en BDV → +${MoneyFormatter.formatUsdt(usd)}"
+                }
+                _snackbarMessages.tryEmit(msg)
+                onDone()
+            } catch (e: Exception) {
+                _snackbarMessages.tryEmit(e.message ?: "Error al registrar cambio P2P")
             }
         }
     }

@@ -1,0 +1,31 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#EEF2FF"
+        android:pathData="M24,24m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />
+    <!-- Chimney -->
+    <path android:fillColor="#B91C1C" android:pathData="M30,12 L34,12 L34,20 L30,20 Z" />
+    <!-- Warm cream house walls -->
+    <path
+        android:fillColor="#FFFBEB"
+        android:strokeColor="#CBD5E1"
+        android:strokeWidth="0.9"
+        android:pathData="M13,22 L35,22 L35,37.5 L13,37.5 Z" />
+    <!-- Terracotta roof -->
+    <path
+        android:fillColor="#DC2626"
+        android:pathData="M24,10.5 L38.5,23.5 L35.2,23.5 L24,13.5 L12.8,23.5 L9.5,23.5 Z" />
+    <path
+        android:fillColor="#EF4444"
+        android:pathData="M24,12.5 L36.2,23.5 L11.8,23.5 Z" />
+    <!-- Door -->
+    <path
+        android:fillColor="#92400E"
+        android:pathData="M21,28.5 L27,28.5 L27,37.5 L21,37.5 Z" />
+    <!-- Windows -->
+    <path android:fillColor="#38BDF8" android:pathData="M15.2,25.5 L19.2,25.5 L19.2,29.5 L15.2,29.5 Z" />
+    <path android:fillColor="#38BDF8" android:pathData="M28.8,25.5 L32.8,25.5 L32.8,29.5 L28.8,29.5 Z" />
+</vector>

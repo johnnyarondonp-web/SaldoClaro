@@ -1,0 +1,17 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#FEF2F2"
+        android:pathData="M24,24m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />
+    <!-- Vibrant red heart -->
+    <path
+        android:fillColor="#EF4444"
+        android:pathData="M24,38.2 C24,38.2 10.5,29.6 10.5,19.8 C10.5,14.8 14.3,11.5 18.6,11.5 C21.2,11.5 23,12.8 24,14.5 C25,12.8 26.8,11.5 29.4,11.5 C33.7,11.5 37.5,14.8 37.5,19.8 C37.5,29.6 24,38.2 24,38.2 Z" />
+    <!-- Crisp white medical cross inside heart -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M22,18 L26,18 L26,22 L30,22 L30,26 L26,26 L26,30 L22,30 L22,26 L18,26 L18,22 L22,22 Z" />
+</vector>

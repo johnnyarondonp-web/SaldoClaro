@@ -170,7 +170,6 @@ fun InitialBalanceScreen(
                             errorMessage = null
                         },
                         label = { Text("Saldo inicial en USD") },
-                        placeholder = { Text("Ej. 0,00 o 250,00") },
                         suffix = { Text("USD") },
                         singleLine = true,
                         isError = errorMessage != null,

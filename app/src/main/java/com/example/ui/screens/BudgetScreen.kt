@@ -212,7 +212,6 @@ fun BudgetScreen(
                             errorText = null
                         },
                         label = { Text("Presupuesto mensual en USD") },
-                        placeholder = { Text("Ej. 400,00") },
                         suffix = { Text("USD") },
                         singleLine = true,
                         isError = errorText != null,

@@ -41,7 +41,12 @@ data class FinanceTransaction(
     val loanId: Long?,
     val fixedExpenseId: Long?,
     val fixedExpenseMonthKey: String?
-)
+) {
+    val isP2pTransfer: Boolean
+        get() = exchangeRate != null &&
+            (type == TransactionType.INCOME || type == TransactionType.EXPENSE) &&
+            (description.startsWith("Venta P2P") || description.startsWith("Compra P2P"))
+}
 
 data class LoanRecord(
     val id: Long,

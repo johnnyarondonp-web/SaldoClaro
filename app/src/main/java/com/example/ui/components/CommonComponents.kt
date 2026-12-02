@@ -1,14 +1,19 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -57,14 +62,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.CurrencyCode
 import com.example.data.local.TransactionType
 import com.example.data.repository.FinanceTransaction
 import com.example.data.repository.ValidatedBackup
+import com.example.domain.ExpenseIconClassifier
 import com.example.ui.theme.BankingBlue
 import com.example.ui.theme.BankingBlueSoft
 import com.example.ui.theme.ExpenseRed
@@ -126,6 +135,9 @@ fun StatusPill(
             color = textColor,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
     }
@@ -409,6 +421,7 @@ fun DatePickerField(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TransactionRowItem(
     transaction: FinanceTransaction,
@@ -467,20 +480,36 @@ fun TransactionRowItem(
         }
     }
 
+    val isP2p = transaction.isP2pTransfer
+    val isBdvMovement = (transaction.type == TransactionType.INCOME && transaction.currency == CurrencyCode.VES) ||
+        (transaction.type == TransactionType.EXPENSE && transaction.currency == CurrencyCode.VES && !transaction.affectsBalance)
+
+    val displayTypeLabel = if (isP2p) "P2P" else typeLabel
+    val displayPillTint = if (isP2p) BankingBlue else iconTint
+    val displayPillBg = if (isP2p) BankingBlueSoft else iconBg
+
     val amountColor = when {
+        isBdvMovement -> if (isPositiveFlow) IncomeGreen else InkPrimary
         !transaction.affectsBalance -> InkMuted
         isPositiveFlow -> IncomeGreen
         else -> InkPrimary
     }
 
     val signPrefix = when {
+        isBdvMovement -> if (isPositiveFlow) "+" else "-"
         !transaction.affectsBalance -> ""
         isPositiveFlow -> "+"
         else -> "-"
     }
 
-    val primaryAmountText = when (transaction.type) {
-        TransactionType.INCOME -> "$signPrefix${MoneyFormatter.formatUsdt(transaction.originalAmount)}"
+    val primaryAmountText = when {
+        isP2p && transaction.currency == CurrencyCode.USD ->
+            "$signPrefix${MoneyFormatter.formatUsdt(transaction.originalAmount)}"
+        transaction.type == TransactionType.INCOME -> if (transaction.currency == CurrencyCode.VES) {
+            "$signPrefix${MoneyFormatter.formatBs(transaction.originalAmount)}"
+        } else {
+            "$signPrefix${MoneyFormatter.formatUsdt(transaction.originalAmount)}"
+        }
         else -> when (transaction.currency) {
             CurrencyCode.USD -> "$signPrefix${MoneyFormatter.formatUsd(transaction.originalAmount)}"
             CurrencyCode.VES -> "$signPrefix${MoneyFormatter.formatBs(transaction.originalAmount)}"
@@ -488,6 +517,12 @@ fun TransactionRowItem(
     }
 
     val secondaryDetail = when {
+        isP2p && transaction.exchangeRate != null ->
+            "Cambio P2P · Tasa ${MoneyFormatter.formatRate(transaction.exchangeRate)} Bs/USD"
+        transaction.type == TransactionType.INCOME && transaction.currency == CurrencyCode.VES ->
+            "Cuenta BDV · No se agrega al total en USD"
+        transaction.type == TransactionType.EXPENSE && transaction.currency == CurrencyCode.VES && !transaction.affectsBalance ->
+            "Descontado de Cuenta BDV · No afecta el total en USD"
         transaction.type == TransactionType.EXPENSE && transaction.currency == CurrencyCode.USD ->
             "Pagado en dólares"
         transaction.currency == CurrencyCode.VES && transaction.exchangeRate != null ->
@@ -497,6 +532,10 @@ fun TransactionRowItem(
         transaction.currency == CurrencyCode.USD && transaction.type.isLoanMovement() ->
             "Operación en dólares"
         else -> null
+    }
+
+    val matchedBrand = remember(transaction.description) {
+        ExpenseIconClassifier.classifyBrandOnly(transaction.description)
     }
 
     Column(
@@ -511,25 +550,57 @@ fun TransactionRowItem(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top
         ) {
-            if (transaction.type == TransactionType.EXPENSE) {
-                ExpenseIconBadge(
-                    description = transaction.description,
-                    size = 40.dp
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(iconBg),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = typeLabel,
-                        tint = iconTint,
-                        modifier = Modifier.size(20.dp)
+            when {
+                matchedBrand != null -> {
+                    OfficialBrandLogoBadge(
+                        brand = matchedBrand,
+                        size = 40.dp
                     )
+                }
+                transaction.type == TransactionType.EXPENSE -> {
+                    ExpenseIconBadge(
+                        description = transaction.description,
+                        size = 40.dp
+                    )
+                }
+                transaction.type == TransactionType.INCOME -> {
+                    val isVesIncome = transaction.currency == CurrencyCode.VES
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(SurfaceWhite)
+                            .border(1.dp, OutlineSubtle, CircleShape)
+                            .padding(3.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = painterResource(
+                                id = if (isVesIncome) R.drawable.logo_bdv else R.drawable.logo_usdt
+                            ),
+                            contentDescription = if (isVesIncome) "Ingreso en bolívares BDV" else "Ingreso en USDT",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                        )
+                    }
+                }
+                else -> {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(iconBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = typeLabel,
+                            tint = iconTint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.width(12.dp))
@@ -541,26 +612,38 @@ fun TransactionRowItem(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(3.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Spacer(modifier = Modifier.height(4.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = DateUtils.formatDisplayDate(transaction.dateKey),
                         style = MaterialTheme.typography.bodySmall,
-                        color = InkMuted
+                        color = InkMuted,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.align(Alignment.CenterVertically)
                     )
                     StatusPill(
-                        text = typeLabel,
-                        textColor = iconTint,
-                        backgroundColor = iconBg
+                        text = displayTypeLabel,
+                        textColor = displayPillTint,
+                        backgroundColor = displayPillBg,
+                        modifier = Modifier.align(Alignment.CenterVertically)
                     )
-                    if (!transaction.affectsBalance) {
+                    if (isBdvMovement) {
+                        StatusPill(
+                            text = "Cuenta BDV",
+                            textColor = BankingBlue,
+                            backgroundColor = BankingBlueSoft,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
+                    } else if (!transaction.affectsBalance) {
                         StatusPill(
                             text = "No afecta saldo",
                             textColor = InkSecondary,
-                            backgroundColor = NeutralBadgeBg
+                            backgroundColor = NeutralBadgeBg,
+                            modifier = Modifier.align(Alignment.CenterVertically)
                         )
                     }
                 }

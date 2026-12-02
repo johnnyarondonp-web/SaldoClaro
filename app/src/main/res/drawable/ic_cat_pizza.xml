@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#FEF2F2"
+        android:pathData="M24,24m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />
+    <!-- Golden pizza crust -->
+    <path
+        android:fillColor="#D97706"
+        android:pathData="M10.5,14.8 C18.5,10 29.5,10 37.5,14.8 C38.7,15.5 38.9,17.1 38,18.2 L35.8,20.8 C28.5,16.8 19.5,16.8 12.2,20.8 L10,18.2 C9.1,17.1 9.3,15.5 10.5,14.8 Z" />
+    <!-- Melted mozzarella cheese triangle -->
+    <path
+        android:fillColor="#FACC15"
+        android:pathData="M12.2,18.8 C19.5,15.4 28.5,15.4 35.8,18.8 L24,39.5 Z" />
+    <!-- Subtle tomato sauce edge -->
+    <path
+        android:fillColor="#EF4444"
+        android:pathData="M12.2,18.8 C19.5,15.4 28.5,15.4 35.8,18.8 L35.1,20.1 C28.2,17 19.8,17 12.9,20.1 Z" />
+    <!-- Pepperoni slices -->
+    <path android:fillColor="#DC2626" android:pathData="M19.5,22.8m-2.7,0a2.7,2.7 0,1 1,5.4 0a2.7,2.7 0,1 1,-5.4 0" />
+    <path android:fillColor="#DC2626" android:pathData="M28.5,22.5m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0" />
+    <path android:fillColor="#DC2626" android:pathData="M24,29.8m-2.7,0a2.7,2.7 0,1 1,5.4 0a2.7,2.7 0,1 1,-5.4 0" />
+    <!-- Basil leaves -->
+    <path android:fillColor="#16A34A" android:pathData="M24.2,24.8 C25.2,23.8 26.4,24.4 25.5,25.6 C24.6,26.6 23.4,25.8 24.2,24.8 Z" />
+    <path android:fillColor="#16A34A" android:pathData="M20.2,28.8 C21,28 22,28.5 21.3,29.5 C20.5,30.2 19.6,29.5 20.2,28.8 Z" />
+</vector>

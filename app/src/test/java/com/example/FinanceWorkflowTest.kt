@@ -704,6 +704,140 @@ class FinanceWorkflowTest {
             financeRepo.markFixedExpensePaid(fixedId, "2026-11", BigDecimal("100.00"), "2026-11-29", null).isSuccess
         )
     }
+
+    @Test
+    fun `Bolivares BDV income and BDV expense stay isolated from USD balance and survive JSON backup`() = runTest {
+        financeRepo.saveInitialBalance(BigDecimal("100.00"))
+
+        // User's exact example: mother gave 10,000 Bs (must NOT add to USD total)
+        financeRepo.addIncome(
+            amountUsdt = BigDecimal("10000.00"),
+            description = "Mi mamá me dio 10 mil bolívares",
+            dateKey = "2026-11-25",
+            currency = CurrencyCode.VES
+        )
+
+        val txsAfterBsIncome = financeRepo.observeTransactions().first()
+        assertEquals(0, BigDecimal("100.00").compareTo(
+            FinanceCalculator.calculateTotalBalanceUsd(BigDecimal("100.00"), txsAfterBsIncome)
+        ))
+        assertEquals(0, BigDecimal("10000.00").compareTo(
+            FinanceCalculator.calculateTotalBalanceBs(txsAfterBsIncome)
+        ))
+        val summaryAfterBsIncome = FinanceCalculator.calculateMonthlySummary("2026-11", txsAfterBsIncome)
+        assertEquals(0, BigDecimal.ZERO.compareTo(summaryAfterBsIncome.totalIncomeUsd))
+
+        // Regular Bs expense (converted from USD at rate 1000 -> -2 USD, leaves BDV Bs untouched)
+        financeRepo.addExpense(
+            description = "Café en Bs desde USD",
+            currency = CurrencyCode.VES,
+            originalAmount = BigDecimal("2000.00"),
+            exchangeRate = BigDecimal("1000.00"),
+            dateKey = "2026-11-26",
+            deductFromVesBalance = false
+        )
+
+        // BDV-funded Bs expense (no rate needed -> -1500 Bs from BDV, leaves USD untouched)
+        financeRepo.addExpense(
+            description = "Panadería pagada desde BDV",
+            currency = CurrencyCode.VES,
+            originalAmount = BigDecimal("1500.00"),
+            exchangeRate = null,
+            dateKey = "2026-11-27",
+            deductFromVesBalance = true
+        )
+
+        val txsFinal = financeRepo.observeTransactions().first()
+        assertEquals(0, BigDecimal("98.00").compareTo(
+            FinanceCalculator.calculateTotalBalanceUsd(BigDecimal("100.00"), txsFinal)
+        ))
+        assertEquals(0, BigDecimal("8500.00").compareTo(
+            FinanceCalculator.calculateTotalBalanceBs(txsFinal)
+        ))
+
+        // Verify JSON backup schema v1 exports, validates, and restores both balances identically
+        val json = backupRepo.exportToJson()
+        val targetStore = InMemoryFinanceStore()
+        val targetBackup = targetStore.createBackupRepository(moshi)
+        val targetFinance = targetStore.createFinanceRepository()
+
+        val validated = targetBackup.parseAndValidate(json).getOrThrow()
+        targetBackup.replaceAllData(validated)
+
+        val restoredSettings = targetFinance.observeSettings().first()
+        val restoredTxs = targetFinance.observeTransactions().first()
+        assertEquals(0, BigDecimal("98.00").compareTo(
+            FinanceCalculator.calculateTotalBalanceUsd(restoredSettings.initialBalanceUsd, restoredTxs)
+        ))
+        assertEquals(0, BigDecimal("8500.00").compareTo(
+            FinanceCalculator.calculateTotalBalanceBs(restoredTxs)
+        ))
+    }
+
+    @Test
+    fun `P2P sell and buy transfers update USD and BDV balances, stay excluded from monthly summary, and survive JSON backup`() = runTest {
+        financeRepo.saveInitialBalance(BigDecimal("100.00"))
+
+        // Sell 20 USDT at 1000 Bs/USD -> -20 USD, +20,000 Bs in BDV
+        financeRepo.addP2pTransfer(
+            isSellingUsdt = true,
+            inputAmount = BigDecimal("20.00"),
+            exchangeRate = BigDecimal("1000.00"),
+            dateKey = "2026-11-28"
+        )
+
+        val txsAfterSell = financeRepo.observeTransactions().first()
+        assertEquals(2, txsAfterSell.size)
+        assertTrue(txsAfterSell.all { it.isP2pTransfer })
+        assertEquals(0, BigDecimal("80.00").compareTo(
+            FinanceCalculator.calculateTotalBalanceUsd(BigDecimal("100.00"), txsAfterSell)
+        ))
+        assertEquals(0, BigDecimal("20000.00").compareTo(
+            FinanceCalculator.calculateTotalBalanceBs(txsAfterSell)
+        ))
+
+        // Buy USDT using 5,000 Bs at 1000 Bs/USD -> -5,000 Bs from BDV, +5 USD
+        financeRepo.addP2pTransfer(
+            isSellingUsdt = false,
+            inputAmount = BigDecimal("5000.00"),
+            exchangeRate = BigDecimal("1000.00"),
+            dateKey = "2026-11-29"
+        )
+
+        val txsAfterBuy = financeRepo.observeTransactions().first()
+        assertEquals(4, txsAfterBuy.size)
+        assertTrue(txsAfterBuy.all { it.isP2pTransfer })
+        assertEquals(0, BigDecimal("85.00").compareTo(
+            FinanceCalculator.calculateTotalBalanceUsd(BigDecimal("100.00"), txsAfterBuy)
+        ))
+        assertEquals(0, BigDecimal("15000.00").compareTo(
+            FinanceCalculator.calculateTotalBalanceBs(txsAfterBuy)
+        ))
+
+        // Monthly summary must NOT treat P2P internal transfers as income or expense
+        val summary = FinanceCalculator.calculateMonthlySummary("2026-11", txsAfterBuy)
+        assertEquals(0, BigDecimal.ZERO.compareTo(summary.totalIncomeUsd))
+        assertEquals(0, BigDecimal.ZERO.compareTo(summary.totalExpenseUsd))
+
+        // JSON backup schema v1 round-trip
+        val json = backupRepo.exportToJson()
+        val targetStore = InMemoryFinanceStore()
+        val targetBackup = targetStore.createBackupRepository(moshi)
+        val targetFinance = targetStore.createFinanceRepository()
+
+        val validated = targetBackup.parseAndValidate(json).getOrThrow()
+        assertEquals(4, validated.transactionCount)
+        targetBackup.replaceAllData(validated)
+
+        val restoredSettings = targetFinance.observeSettings().first()
+        val restoredTxs = targetFinance.observeTransactions().first()
+        assertEquals(0, BigDecimal("85.00").compareTo(
+            FinanceCalculator.calculateTotalBalanceUsd(restoredSettings.initialBalanceUsd, restoredTxs)
+        ))
+        assertEquals(0, BigDecimal("15000.00").compareTo(
+            FinanceCalculator.calculateTotalBalanceBs(restoredTxs)
+        ))
+    }
 }
 
 private class InMemoryFinanceStore {

@@ -31,6 +31,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.CurrencyCode
 import com.example.data.repository.FinanceTransaction
+import com.example.domain.FinanceCalculator
 import com.example.ui.theme.BankingBlue
 import com.example.ui.theme.BankingBlueSoft
 import com.example.ui.theme.InkPrimary
@@ -43,9 +44,14 @@ import java.math.BigDecimal
 @Composable
 fun IncomeFormDialog(
     existing: FinanceTransaction? = null,
-    onSave: (amountUsdt: BigDecimal, description: String, dateKey: String) -> Unit,
+    initialCurrency: CurrencyCode = CurrencyCode.USD,
+    onSave: (amount: BigDecimal, description: String, dateKey: String, currency: CurrencyCode) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var currencyName by rememberSaveable(existing?.id, initialCurrency.name) {
+        mutableStateOf((existing?.currency ?: initialCurrency).name)
+    }
+    val currency = CurrencyCode.fromStringOrNull(currencyName) ?: CurrencyCode.USD
     var amountInput by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.let { MoneyFormatter.toEditableString(it.originalAmount) } ?: "")
     }
@@ -68,19 +74,45 @@ fun IncomeFormDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Regla fija: 1 USDT = 1 USD. Se suma directamente a tu saldo.",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "Moneda del ingreso",
+                    style = MaterialTheme.typography.labelMedium,
                     color = InkSecondary
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SaldoFilterChip(
+                        selected = currency == CurrencyCode.VES,
+                        onClick = {
+                            currencyName = CurrencyCode.VES.name
+                            errorText = null
+                        },
+                        label = "Bolívares",
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("income_currency_ves")
+                    )
+                    SaldoFilterChip(
+                        selected = currency == CurrencyCode.USD,
+                        onClick = {
+                            currencyName = CurrencyCode.USD.name
+                            errorText = null
+                        },
+                        label = "Dólares",
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("income_currency_usd")
+                    )
+                }
                 OutlinedTextField(
                     value = amountInput,
                     onValueChange = {
                         amountInput = it
                         errorText = null
                     },
-                    label = { Text("Monto en USDT") },
-                    placeholder = { Text("Ej. 150,00") },
-                    suffix = { Text("USDT") },
+                    label = { Text(if (currency == CurrencyCode.USD) "Monto en USD" else "Monto en Bs") },
+                    suffix = { Text(if (currency == CurrencyCode.USD) "USD" else "Bs") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier
@@ -94,7 +126,6 @@ fun IncomeFormDialog(
                         errorText = null
                     },
                     label = { Text("Descripción (de quién o por qué)") },
-                    placeholder = { Text("Ej. Pago de diseño web") },
                     singleLine = false,
                     maxLines = 3,
                     modifier = Modifier
@@ -124,7 +155,7 @@ fun IncomeFormDialog(
                         amount == null -> errorText = "Ingresa un monto válido mayor que cero."
                         description.trim().isEmpty() -> errorText = "Indica de quién o por qué recibiste el pago."
                         DateUtils.isFutureDate(dateKey) -> errorText = "No se permiten fechas futuras."
-                        else -> onSave(amount, description.trim(), dateKey)
+                        else -> onSave(amount, description.trim(), dateKey, currency)
                     }
                 },
                 modifier = Modifier.testTag("income_save_button")
@@ -144,21 +175,30 @@ fun IncomeFormDialog(
 fun ExpenseFormDialog(
     activeRate: BigDecimal?,
     existing: FinanceTransaction? = null,
+    initialCurrency: CurrencyCode = CurrencyCode.VES,
     onSave: (
         description: String,
         currency: CurrencyCode,
         originalAmount: BigDecimal,
         exchangeRate: BigDecimal?,
-        dateKey: String
+        dateKey: String,
+        deductFromVesBalance: Boolean
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
     val todayKey = remember { DateUtils.todayKey() }
     var description by rememberSaveable(existing?.id) { mutableStateOf(existing?.description ?: "") }
-    var currencyName by rememberSaveable(existing?.id) {
-        mutableStateOf((existing?.currency ?: CurrencyCode.VES).name)
+    var currencyName by rememberSaveable(existing?.id, initialCurrency.name) {
+        mutableStateOf((existing?.currency ?: initialCurrency).name)
     }
     val currency = CurrencyCode.fromStringOrNull(currencyName) ?: CurrencyCode.VES
+
+    // Preserves legacy USD-converted Bs expenses only when editing an older record that deducted from USD
+    val isLegacyUsdConvertedVes = existing != null &&
+        existing.currency == CurrencyCode.VES &&
+        existing.affectsBalance &&
+        currency == CurrencyCode.VES
+
     var amountInput by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.let { MoneyFormatter.toEditableString(it.originalAmount) } ?: "")
     }
@@ -172,11 +212,23 @@ fun ExpenseFormDialog(
             }
         )
     }
+    var isPagoMovil by rememberSaveable(existing?.id) { mutableStateOf(false) }
     var errorText by rememberSaveable(existing?.id) { mutableStateOf<String?>(null) }
 
     val parsedAmount = MoneyFormatter.parsePositiveAmount(amountInput)
     val parsedRate = MoneyFormatter.parsePositiveAmount(rateInput)
-    val liveUsdPreview = if (currency == CurrencyCode.VES && parsedAmount != null && parsedRate != null) {
+    val isBdvVesExpense = currency == CurrencyCode.VES && !isLegacyUsdConvertedVes
+    val pagoMovilCommission = if (isBdvVesExpense && isPagoMovil && parsedAmount != null) {
+        FinanceCalculator.calculatePagoMovilCommission(parsedAmount)
+    } else {
+        null
+    }
+    val pagoMovilTotalBs = if (parsedAmount != null && pagoMovilCommission != null) {
+        parsedAmount.add(pagoMovilCommission)
+    } else {
+        null
+    }
+    val liveUsdPreview = if (isLegacyUsdConvertedVes && parsedAmount != null && parsedRate != null) {
         MoneyFormatter.convertBsToUsd(parsedAmount, parsedRate)
     } else {
         null
@@ -203,15 +255,12 @@ fun ExpenseFormDialog(
                         errorText = null
                     },
                     label = { Text("En qué gastaste el dinero") },
-                    placeholder = { Text("Ej. Mercado, transporte, farmacia") },
                     singleLine = false,
                     maxLines = 3,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("expense_description_input")
                 )
-
-                ExpenseIconPreviewRow(description = description)
 
                 Text(
                     text = "Moneda del gasto",
@@ -226,12 +275,9 @@ fun ExpenseFormDialog(
                         selected = currency == CurrencyCode.VES,
                         onClick = {
                             currencyName = CurrencyCode.VES.name
-                            if (rateInput.isBlank() && activeRate != null) {
-                                rateInput = MoneyFormatter.toEditableString(activeRate)
-                            }
                             errorText = null
                         },
-                        label = "Bolívares (Bs)",
+                        label = "Bolívares",
                         modifier = Modifier
                             .weight(1f)
                             .testTag("expense_currency_ves")
@@ -242,11 +288,46 @@ fun ExpenseFormDialog(
                             currencyName = CurrencyCode.USD.name
                             errorText = null
                         },
-                        label = "Dólares (USD)",
+                        label = "Dólares",
                         modifier = Modifier
                             .weight(1f)
                             .testTag("expense_currency_usd")
                     )
+                }
+
+                if (isBdvVesExpense) {
+                    Text(
+                        text = "Método de pago",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = InkSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SaldoFilterChip(
+                            selected = !isPagoMovil,
+                            onClick = {
+                                isPagoMovil = false
+                                errorText = null
+                            },
+                            label = "Débito",
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("expense_payment_debito")
+                        )
+                        SaldoFilterChip(
+                            selected = isPagoMovil,
+                            onClick = {
+                                isPagoMovil = true
+                                errorText = null
+                            },
+                            label = "Pago móvil",
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("expense_payment_pago_movil")
+                        )
+                    }
                 }
 
                 OutlinedTextField(
@@ -256,7 +337,6 @@ fun ExpenseFormDialog(
                         errorText = null
                     },
                     label = { Text(if (currency == CurrencyCode.VES) "Monto en Bs" else "Monto en USD") },
-                    placeholder = { Text(if (currency == CurrencyCode.VES) "Ej. 600,00" else "Ej. 15,00") },
                     suffix = { Text(if (currency == CurrencyCode.VES) "Bs" else "USD") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -264,6 +344,42 @@ fun ExpenseFormDialog(
                         .fillMaxWidth()
                         .testTag("expense_amount_input")
                 )
+
+                if (isBdvVesExpense && isPagoMovil && parsedAmount != null && pagoMovilCommission != null && pagoMovilTotalBs != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = BankingBlueSoft
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Comisión Pago móvil (0,30% · mín. 14,00 Bs)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BankingBlue
+                            )
+                            Text(
+                                text = "Monto base: ${MoneyFormatter.formatBs(parsedAmount)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkSecondary
+                            )
+                            Text(
+                                text = "Comisión: +${MoneyFormatter.formatBs(pagoMovilCommission)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkSecondary
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Total a descontar: ${MoneyFormatter.formatBs(pagoMovilTotalBs)}",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = InkPrimary
+                            )
+                        }
+                    }
+                }
 
                 DatePickerField(
                     label = "Fecha",
@@ -276,12 +392,7 @@ fun ExpenseFormDialog(
                     testTag = "expense_date_field"
                 )
 
-                if (currency == CurrencyCode.VES) {
-                    if (activeRate == null && rateInput.isBlank()) {
-                        WarningBanner(
-                            message = "Aún no hay tasa guardada. Escribe la tasa para poder guardar este gasto en bolívares."
-                        )
-                    }
+                if (isLegacyUsdConvertedVes) {
                     if (dateKey != todayKey) {
                         WarningBanner(
                             message = "La fecha seleccionada no es hoy. Revisa y ajusta la tasa correspondiente a esa fecha."
@@ -294,7 +405,6 @@ fun ExpenseFormDialog(
                             errorText = null
                         },
                         label = { Text("Tasa aplicada (Bs/USD)") },
-                        placeholder = { Text("Ej. 1.087,00") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier
@@ -328,12 +438,6 @@ fun ExpenseFormDialog(
                             }
                         }
                     }
-                } else {
-                    Text(
-                        text = "Se descontará directamente en dólares, sin conversión a bolívares.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = InkSecondary
-                    )
                 }
 
                 if (errorText != null) {
@@ -345,24 +449,237 @@ fun ExpenseFormDialog(
             Button(
                 onClick = {
                     val amount = MoneyFormatter.parsePositiveAmount(amountInput)
-                    val rate = if (currency == CurrencyCode.VES) {
+                    val deductFromVesBalance = currency == CurrencyCode.VES && !isLegacyUsdConvertedVes
+                    val rate = if (isLegacyUsdConvertedVes) {
                         MoneyFormatter.parsePositiveAmount(rateInput)
                     } else {
                         null
                     }
+                    val finalAmount = if (amount != null && deductFromVesBalance && isPagoMovil) {
+                        amount.add(FinanceCalculator.calculatePagoMovilCommission(amount))
+                    } else {
+                        amount
+                    }
                     when {
                         description.trim().isEmpty() ->
                             errorText = "Escribe en qué gastaste el dinero."
-                        amount == null ->
+                        finalAmount == null ->
                             errorText = "Ingresa un monto válido mayor que cero."
                         DateUtils.isFutureDate(dateKey) ->
                             errorText = "No se permiten fechas futuras."
-                        currency == CurrencyCode.VES && rate == null ->
-                            errorText = "Ingresa una tasa válida mayor que cero antes de guardar un gasto en bolívares."
-                        else -> onSave(description.trim(), currency, amount, rate, dateKey)
+                        isLegacyUsdConvertedVes && rate == null ->
+                            errorText = "Ingresa una tasa válida mayor que cero."
+                        else -> onSave(
+                            description.trim(),
+                            currency,
+                            finalAmount,
+                            rate,
+                            dateKey,
+                            deductFromVesBalance
+                        )
                     }
                 },
                 modifier = Modifier.testTag("expense_save_button")
+            ) {
+                Text("Guardar")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        }
+    )
+}
+
+@Composable
+fun P2pTransferDialog(
+    activeRate: BigDecimal?,
+    initialSellUsdt: Boolean = true,
+    onSave: (isSellingUsdt: Boolean, inputAmount: BigDecimal, rate: BigDecimal, dateKey: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val todayKey = remember { DateUtils.todayKey() }
+    var isSellingUsdt by rememberSaveable(initialSellUsdt) { mutableStateOf(initialSellUsdt) }
+    var amountInput by rememberSaveable { mutableStateOf("") }
+    var rateInput by rememberSaveable(activeRate?.toPlainString()) {
+        mutableStateOf(activeRate?.let { MoneyFormatter.toEditableString(it) } ?: "")
+    }
+    var dateKey by rememberSaveable { mutableStateOf(todayKey) }
+    var errorText by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val parsedAmount = MoneyFormatter.parsePositiveAmount(amountInput)
+    val parsedRate = MoneyFormatter.parsePositiveAmount(rateInput)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceWhite,
+        title = {
+            Text(
+                text = "Cambio P2P",
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Tipo de operación",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = InkSecondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SaldoFilterChip(
+                        selected = isSellingUsdt,
+                        onClick = {
+                            isSellingUsdt = true
+                            errorText = null
+                        },
+                        label = "Vender USDT",
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("p2p_mode_sell")
+                    )
+                    SaldoFilterChip(
+                        selected = !isSellingUsdt,
+                        onClick = {
+                            isSellingUsdt = false
+                            errorText = null
+                        },
+                        label = "Comprar USDT",
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("p2p_mode_buy")
+                    )
+                }
+
+                Text(
+                    text = if (isSellingUsdt) {
+                        "Pasa USDT de tu Saldo USD a bolívares en tu Cuenta BDV."
+                    } else {
+                        "Pasa bolívares de tu Cuenta BDV a USDT en tu Saldo USD."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkSecondary
+                )
+
+                OutlinedTextField(
+                    value = amountInput,
+                    onValueChange = {
+                        amountInput = it
+                        errorText = null
+                    },
+                    label = {
+                        Text(if (isSellingUsdt) "Cantidad de USDT vendidos" else "Monto en Bs")
+                    },
+                    suffix = { Text(if (isSellingUsdt) "USDT" else "Bs") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("p2p_amount_input")
+                )
+
+                OutlinedTextField(
+                    value = rateInput,
+                    onValueChange = {
+                        rateInput = it
+                        errorText = null
+                    },
+                    label = { Text("Tasa P2P (Bs/USD)") },
+                    suffix = { Text("Bs") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("p2p_rate_input")
+                )
+
+                DatePickerField(
+                    label = "Fecha",
+                    dateKey = dateKey,
+                    onDateSelected = {
+                        dateKey = it
+                        errorText = null
+                    },
+                    allowFutureDates = false,
+                    testTag = "p2p_date_field"
+                )
+
+                if (parsedAmount != null && parsedRate != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = BankingBlueSoft
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            if (isSellingUsdt) {
+                                val convertedBs = MoneyFormatter.convertUsdToBs(parsedAmount, parsedRate)
+                                Text(
+                                    text = "Recibirás en Cuenta BDV",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = BankingBlue
+                                )
+                                Text(
+                                    text = "+${MoneyFormatter.formatBs(convertedBs)}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = InkPrimary
+                                )
+                                Text(
+                                    text = "Se descontarán ${MoneyFormatter.formatUsdt(parsedAmount)} de tu Saldo USD",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = InkSecondary
+                                )
+                            } else {
+                                val convertedUsd = MoneyFormatter.convertBsToUsd(parsedAmount, parsedRate)
+                                Text(
+                                    text = "Recibirás en Saldo USD",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = BankingBlue
+                                )
+                                Text(
+                                    text = "+${MoneyFormatter.formatUsdt(convertedUsd)}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = InkPrimary
+                                )
+                                Text(
+                                    text = "Se descontarán ${MoneyFormatter.formatBs(parsedAmount)} de tu Cuenta BDV",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = InkSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (errorText != null) {
+                    WarningBanner(message = errorText!!, isError = true)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val amount = MoneyFormatter.parsePositiveAmount(amountInput)
+                    val rate = MoneyFormatter.parsePositiveAmount(rateInput)
+                    when {
+                        amount == null -> errorText = "Ingresa un monto válido mayor que cero."
+                        rate == null -> errorText = "Ingresa una tasa válida mayor que cero."
+                        DateUtils.isFutureDate(dateKey) -> errorText = "No se permiten fechas futuras."
+                        else -> onSave(isSellingUsdt, amount, rate, dateKey)
+                    }
+                },
+                modifier = Modifier.testTag("p2p_save_button")
             ) {
                 Text("Guardar")
             }
